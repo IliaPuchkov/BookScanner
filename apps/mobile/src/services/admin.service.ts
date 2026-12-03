@@ -36,6 +36,8 @@ export interface OzonStore {
   clientId: string;
   apiKeyMasked: string;
   isActive: boolean;
+  /** only in the answer to adding a store: books of a deleted store moved to it */
+  relinkedBooks?: number;
 }
 
 export interface OzonStoreLimits {
@@ -312,13 +314,14 @@ export const adminService = {
 
   async importOzonStores(
     stores: { name: string; clientId: string; apiKey: string }[],
-  ): Promise<{ added: number; updated: number; stores: OzonStore[] }> {
+  ): Promise<{ added: number; updated: number; stores: OzonStore[]; relinkedBooks?: number }> {
     const { data } = await api.post('/ozon/stores/import', { stores });
     return data;
   },
 
-  async removeOzonStore(id: string): Promise<void> {
-    await api.delete(`/ozon/stores/${id}`);
+  /** 409 `StoreHasBooks` when books are tied to the store, unless `force` */
+  async removeOzonStore(id: string, force = false): Promise<void> {
+    await api.delete(`/ozon/stores/${id}`, { params: force ? { force: true } : undefined });
   },
 
   async activateOzonStore(id: string): Promise<void> {

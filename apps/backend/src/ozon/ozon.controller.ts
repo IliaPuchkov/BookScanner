@@ -9,6 +9,8 @@ import {
   Query,
   UseGuards,
   BadRequestException,
+  ConflictException,
+  Logger,
   ParseIntPipe,
   DefaultValuePipe,
 } from "@nestjs/common";
@@ -58,6 +60,8 @@ function maskApiKey(key: string): string {
 @UseGuards(JwtAuthGuard, RolesGuard)
 @ApiBearerAuth()
 export class OzonController {
+  private readonly logger = new Logger(OzonController.name);
+
   constructor(
     private readonly ozonService: OzonService,
     private readonly ozonApiClient: OzonApiClient,
@@ -241,6 +245,16 @@ export class OzonController {
     };
   }
 
+  /** Moves books of deleted stores that Ozon lists in this store to it; never fails the request. */
+  private async relinkOrphans(storeId: string): Promise<number> {
+    try {
+      return await this.ozonService.relinkOrphanBooks(storeId);
+    } catch (error) {
+      this.logger.warn(`relinkOrphanBooks(${storeId}) failed: ${error}`);
+      return 0;
+    }
+  }
+
   @Post("stores")
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: "Добавить магазин Ozon" })
@@ -275,6 +289,7 @@ export class OzonController {
       clientId: newStore.clientId,
       apiKeyMasked: maskApiKey(dto.apiKey),
       isActive: newStore.id === activeId,
+      relinkedBooks: await this.relinkOrphans(newStore.id),
     };
   }
 
@@ -338,9 +353,13 @@ export class OzonController {
       description: "Список подключённых магазинов Ozon",
     });
 
+    let relinkedBooks = 0;
+    for (const id of touchedIds) relinkedBooks += await this.relinkOrphans(id);
+
     return {
       added,
       updated,
+      relinkedBooks,
       stores: stores.map((s) => ({
         id: s.id,
         name: s.name,
@@ -426,8 +445,31 @@ export class OzonController {
 
   @Delete("stores/:id")
   @Roles(UserRole.ADMIN)
-  @ApiOperation({ summary: "Удалить магазин Ozon" })
-  async removeStore(@Param("id") id: string): Promise<{ success: boolean }> {
+  @ApiOperation({
+    summary: "Удалить магазин Ozon",
+    description:
+      "409 StoreHasBooks, если к магазину привязаны книги: удалённый и добавленный заново магазин получает новый id, " +
+      "а книги остаются на старом. Чтобы сменить ключ, магазин нужно изменить (PATCH). force=true — удалить всё равно.",
+  })
+  @ApiQuery({ name: "force", required: false, type: Boolean })
+  async removeStore(
+    @Param("id") id: string,
+    @Query("force") force?: string,
+  ): Promise<{ success: boolean }> {
+    if (force !== "true") {
+      const books = await this.ozonService.countStoreBooks(id);
+      if (books.total > 0) {
+        throw new ConflictException({
+          error: "StoreHasBooks",
+          message:
+            `К магазину привязано книг: ${books.total}, из них опубликовано: ${books.published}. ` +
+            "Если нужно сменить Api-Key — измените магазин, а не удаляйте его: " +
+            "после удаления книги потеряют связь с магазином.",
+          books: books.total,
+          published: books.published,
+        });
+      }
+    }
     const stores = await this.settingsService.getValue<OzonStoreRecord[]>(
       OZON_STORES_KEY,
       [],

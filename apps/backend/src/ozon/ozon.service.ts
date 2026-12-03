@@ -979,6 +979,57 @@ export class OzonService {
     return this.syncOzonStatus();
   }
 
+  /** Books tied to a store (ozon_products.storeId): all of them and the published ones. */
+  async countStoreBooks(storeId: string): Promise<{ total: number; published: number }> {
+    const [row] = await this.ozonProductRepository.query(
+      `SELECT count(*)::int AS total, count(*) FILTER (WHERE b.status = $2)::int AS published
+         FROM ozon_products op JOIN books b ON b.id = op.book_id
+        WHERE op."storeId" = $1`,
+      [storeId, BookStatus.PUBLISHED],
+    );
+    return row;
+  }
+
+  /**
+   * A store deleted from the settings and added again gets a new id, while its books keep the
+   * old one (out of the content scope, no API credentials for them). Moves the books of every
+   * store that is no longer configured to `storeId` — only those whose SKU Ozon lists in that
+   * store (live or archived). Returns how many books were moved.
+   */
+  async relinkOrphanBooks(storeId: string): Promise<number> {
+    const known = (await this.ozonApiClient.getAllStores()).map((s) => s.id);
+    const orphanIds: string[] = (
+      await this.ozonProductRepository.query(
+        `SELECT DISTINCT "storeId" FROM ozon_products
+          WHERE "storeId" IS NOT NULL AND "storeId" <> '' AND NOT ("storeId" = ANY($1))`,
+        [known],
+      )
+    ).map((r: { storeId: string }) => r.storeId);
+    if (!orphanIds.length) return 0;
+
+    const offerIds: string[] = [];
+    for (const visibility of [undefined, 'ARCHIVED']) {
+      let lastId = '';
+      for (;;) {
+        const page = await this.ozonApiClient.getProductList(storeId, lastId, 1000, visibility);
+        offerIds.push(...page.items.map((i) => i.offer_id));
+        if (page.items.length < 1000 || !page.last_id) break;
+        lastId = page.last_id;
+      }
+    }
+    if (!offerIds.length) return 0;
+
+    const result = await this.ozonProductRepository.query(
+      `UPDATE ozon_products op SET "storeId" = $1
+         FROM books b
+        WHERE b.id = op.book_id AND op."storeId" = ANY($2) AND b.sku = ANY($3)`,
+      [storeId, orphanIds, offerIds],
+    );
+    const moved = Array.isArray(result) ? Number(result[1] ?? 0) : 0;
+    if (moved) this.logger.log(`relinkOrphanBooks: ${moved} books of deleted store(s) ${orphanIds.join(', ')} → ${storeId}`);
+    return moved;
+  }
+
   async syncOzonStatus(): Promise<{ checked: number; archived: number; restored: number }> {
     this.logger.log('syncOzonStatus: started');
 

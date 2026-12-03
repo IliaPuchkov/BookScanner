@@ -62,6 +62,8 @@ export interface ImportOzonStoresResponse {
   added: number;
   updated: number;
   stores: OzonStoreResponse[];
+  /** books of deleted stores moved to the added ones (see OzonService.relinkOrphanBooks) */
+  relinkedBooks?: number;
 }
 
 export interface OzonStoreRecord {
@@ -77,4 +79,6 @@ export interface OzonStoreResponse {
   clientId: string;
   apiKeyMasked: string;
   isActive: boolean;
+  /** only when adding: books of a deleted store moved to this one */
+  relinkedBooks?: number;
 }

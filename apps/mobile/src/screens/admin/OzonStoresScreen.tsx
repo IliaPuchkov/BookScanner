@@ -102,17 +102,33 @@ export function OzonStoresScreen() {
         onPress: () =>
           undoable({
             message: `Магазин «${store.name}» будет удалён`,
-            action: async () => {
-              try {
-                await adminService.removeOzonStore(store.id);
-                setOzonStores((prev) => prev.filter((s) => s.id !== store.id));
-              } catch {
-                Alert.alert("Ошибка", "Не удалось удалить магазин");
-              }
-            },
+            action: () => removeStore(store, false),
           }),
       },
     ]);
+  };
+
+  const removeStore = async (store: OzonStore, force: boolean) => {
+    try {
+      await adminService.removeOzonStore(store.id, force);
+      setOzonStores((prev) => prev.filter((s) => s.id !== store.id));
+    } catch (e: any) {
+      const data = e?.response?.data;
+      if (e?.response?.status === 409 && data?.error === "StoreHasBooks") {
+        // A store added again gets a new id and its books would stay on the old one
+        Alert.alert("К магазину привязаны книги", data.message, [
+          { text: "Изменить ключ", onPress: () => handleStartEdit(store) },
+          { text: "Отмена", style: "cancel" },
+          {
+            text: "Всё равно удалить",
+            style: "destructive",
+            onPress: () => removeStore(store, true),
+          },
+        ]);
+        return;
+      }
+      Alert.alert("Ошибка", "Не удалось удалить магазин");
+    }
   };
 
   const handleStartEdit = (store: OzonStore) => {
@@ -193,6 +209,12 @@ export function OzonStoresScreen() {
       });
       setOzonStores((prev) => [...prev, newStore]);
       handleCancelAddStore();
+      if (newStore.relinkedBooks) {
+        Alert.alert(
+          "Магазин добавлен",
+          `К нему привязаны книги удалённого магазина: ${newStore.relinkedBooks}`,
+        );
+      }
     } catch {
       Alert.alert("Ошибка", "Не удалось добавить магазин");
     } finally {
@@ -207,7 +229,8 @@ export function OzonStoresScreen() {
       setOzonStores(res.stores);
       Alert.alert(
         "Импорт завершён",
-        `Добавлено: ${res.added}\nОбновлено ключей: ${res.updated}`,
+        `Добавлено: ${res.added}\nОбновлено ключей: ${res.updated}` +
+          (res.relinkedBooks ? `\nПривязано книг удалённых магазинов: ${res.relinkedBooks}` : ""),
       );
       loadStores();
     } catch {
