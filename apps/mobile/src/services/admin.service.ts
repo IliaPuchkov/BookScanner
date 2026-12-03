@@ -80,6 +80,23 @@ export interface ExtraPhotosStatus {
   synced: number;
 }
 
+/** Mirror of backend `ozon/content-check` */
+export type ContentKind = 'extra_photos' | 'rich_content' | 'video_cover';
+
+export interface ContentErrors {
+  counts: Partial<Record<ContentKind, number>>;
+  pendingChecks: number;
+  items: Array<{
+    bookId: string;
+    sku: string;
+    title: string;
+    kind: ContentKind;
+    storeName: string | null;
+    reason: string;
+    createdAt: string;
+  }>;
+}
+
 /** Mirror of backend `settings/hashtag-rules.ts` */
 export interface HashtagRule {
   id: string;
@@ -229,6 +246,12 @@ export const adminService = {
 
   async setExtraPhotosEnabled(enabled: boolean): Promise<ExtraPhotosStatus> {
     const { data } = await api.put<ExtraPhotosStatus>('/ozon/extra-photos/enabled', { enabled });
+    return data;
+  },
+
+  /** Cards where Ozon dropped the extra photos / rich content / video cover, with the reason */
+  async getContentErrors(kind?: ContentKind, limit = 30): Promise<ContentErrors> {
+    const { data } = await api.get<ContentErrors>('/ozon/content-errors', { params: { kind, limit } });
     return data;
   },
 

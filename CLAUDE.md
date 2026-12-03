@@ -162,6 +162,7 @@ Located in `apps/backend/src/database/migrations/`:
 - `1748200000000-AddBookRichContentSyncedAt.ts` — adds `"richContentSyncedAt"` to `books` + partial index of published books without it
 - `1748400000000-AddExportFiles.ts` — `export_files` (saved Excel exports: userId FK SET NULL, fileKey, fileName, sizeBytes, bookCount, params jsonb, createdAt, expiresAt)
 - `1748300000000-AddBookExtraPhotos.ts` — adds `"extraPhotosUrls"` (jsonb), `"extraPhotosHash"` (varchar 16), `"extraPhotosSyncedAt"` to `books` + partial index of published books without them
+- `1748600000000-AddOzonContentChecks.ts` — `ozon_content_checks` (kind, storeId, taskId, bookIds uuid[], createdAt, checkedAt) and `ozon_content_errors` (PK bookId+kind, storeId, reason, taskId, createdAt); seeds one check row per 100 books already marked as sent, so everything sent before is checked once
 - `1748500000000-AddBookDefaultedFields.ts` — adds `"defaultedFields"` (text[], default `'{}'`) to `books`: which fields hold a card default (see «Card pipeline»)
 
 ---
@@ -259,6 +260,7 @@ All routes prefixed with `/api`.
 - `/ozon/video-covers` (admin): `GET status`, `PUT enabled` `{ enabled }`, `GET pending?limit&after` (published books without a cover + photo URLs + `photosHash`, keyset by id), `POST :bookId` (multipart `file` + `photosHash`; 409 if the photos changed), `POST :bookId/render` (queue a server render), `POST push` (send to Ozon now)
 - `/ozon/rich-content` (admin): `GET status`, `PUT enabled` `{ enabled }`, `POST push`
 - `/ozon/extra-photos` (admin): `GET status`, `PUT enabled` `{ enabled }`, `POST push` (draw + send now)
+- `GET /ozon/content-errors?kind&limit&offset` (admin) → `{ counts, pendingChecks, items: [{ bookId, sku, title, kind, storeName, reason, createdAt }] }` — cards where Ozon dropped what the content crons sent
 - `/ozon/content-scope` (admin): `GET` → `{ storeIds, stores }`, `PUT` `{ storeIds }` — stores where video covers, rich content and extra photos may go (`[]` = all)
 
 ### Admin (`/api/admin`)
@@ -441,12 +443,19 @@ The admin has two dedicated screens for managing books that are potential or con
 
 ### Ozon extra photos (`ozon/extra-photos/`)
 
-- Ozon wants 8 photos, photographers shoot 4: `renderExtraPhotos` (sharp + Pango, unit-tested) draws up to 4 JPEGs 1200×1600 — «Об издании» (`editionLines`), «О книге» (`cleanAnnotation`, font fitted, then sentences dropped; left out when empty), «Состояние» (сохранность + 3 thumbnails of the book's photos), the shop's note (burgundy, «возвращаем книгам дом», three promises). Footer/name = `shopName(store name)` («Jolly White» → «Джолли Уайт», unknown → «Джолли Бук»).
+- Ozon wants 8 photos, photographers shoot 4: `renderExtraPhotos` (sharp + Pango, unit-tested) draws up to 4 JPEGs 1200×1600 — «Об издании» (`editionLines`), «О книге» (`cleanAnnotation`, font fitted, then sentences dropped; left out when empty), «Состояние» (сохранность + 3 thumbnails of the book's photos), the shop's note (burgundy, «возвращаем книгам дом», three promises). Footer/name = `shopName(store name)` («Jolly White» → «Джолли Уайт», Hunter/Red/Brown → «Джолли Хантер/Ред/Браун», unknown → «Джолли Бук»; a new name changes the hash, but already sent books are redrawn only after their `extraPhotosSyncedAt` is cleared).
 - **Ozon rules (fines):** every image must show the product → each one carries the book's own cover; no prices, contacts/links, calls to action, delivery or return info (so no «быстро доставляем»), no b/w or blurry photos. A storefront picture was dropped by the client.
 - Fonts are bundled in `apps/backend/assets/fonts` (OFL: PT Serif/Sans, Caveat, Amatic SC) and passed as `fontfile`; the Alpine image has no other fonts, so a glyph missing from them renders as a box (that's why the tick is an SVG, not «✓»).
 - Stored at `books/<id>/generated/<extraPhotosHash>-<n>.jpg`, NOT in `book_photos` (the app never shows them); `extraPhotosHash` covers the template version, shop name, photo URLs and the fields drawn. ~0.55 MB per book.
 - Setting `ozon_extra_photos_enabled` (off by default) + the content scope; `ozon_extra_photos_max_books` (number, 0/unset = no cap) stops after that many synced books in scope — for a trial run. `ExtraPhotosCron` (every 10 min): up to 60 published in-scope books with `extraPhotosSyncedAt IS NULL` → draw (~4.5 s/book on prod, ~95 MB) → `/v2/product/pictures/import` `{ items: [{ offer_id, images }] }` (offer_id required, ≤100 per call, `images` = full ordered list: the book's photos, then the extra ones) per store within `daily_update`. Only photos change — price and attributes stay (v1 of the method is off since 2026-10-01; a full `/v3/product/import` would need Ozon's current price, which the client edits by hand). `publish`/`publishBulk` append the stored extra photos too, so a re-import doesn't drop them. A card shows «Не продаётся / Обновляется» for ~2 min after a photo change.
 - Mobile: Settings → «Доп. контент на Ozon» (`screens/admin/OzonContentScreen.tsx`) → «Доп. фото на Ozon» (`components/ExtraPhotosCard.tsx`).
+
+### Checking that Ozon applied the content (`ozon/content-check/`)
+
+- Ozon answers «imported» for every item of `/v2/product/pictures/import` and `/v1/product/attributes/update`, but re-validates the **whole card** and silently drops the change when the card has an old error-level problem (year vs category `BR_date_and_category_do_not_match`, empty ТН ВЭД 22232, publisher out of range 85, banned hashtag…). ~5% of Hunter/Red cards on 2026-12-03. The task's error level alone is not a reliable signal (`DESCRIPTION_DECLINE` didn't block photos), so the product state is checked.
+- Every push batch of the three crons → `ContentCheckService.record(kind, storeId, taskId, bookIds)`. `ContentCheckCron` (`5-59/10`, after the push crons) takes open rows older than 15 min (40 per run) and reads `OzonApiClient.getProductStates` (`/v4/product/info/attributes`: picture count + filled attribute ids incl. complex): `isApplied` (unit-tested) — extra photos: more pictures than the book's own ones; rich content: 11254; video cover: 21845.
+- Not applied → the kind's `…SyncedAt` back to NULL (raw SQL, `updatedAt` untouched) + `ozon_content_errors` row with Ozon's error-level messages (`rejectionReason`). The push queries skip such books via `notRejectedSql(kind)` until the card is edited (`books.updatedAt` > error time). Applied → its error row is deleted.
+- Mobile: Settings → «Доп. контент на Ozon» → «Не применилось на Ozon» (`components/ContentErrorsCard.tsx`; filter by kind, tap → ProductDetail).
 
 ### Content scope (`ozon/content-scope.service.ts`)
 

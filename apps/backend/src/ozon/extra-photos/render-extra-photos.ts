@@ -38,6 +38,8 @@ export type ExtraPhotoBook = Pick<
 const SHOP_NAMES: Record<string, string> = {
   'jolly white': 'Джолли Уайт',
   'jolly hunter': 'Джолли Хантер',
+  'jolly red': 'Джолли Ред',
+  'jolly brown': 'Джолли Браун',
 };
 export function shopName(storeName: string | null | undefined): string {
   return SHOP_NAMES[(storeName ?? '').trim().toLowerCase()] ?? 'Джолли Бук';

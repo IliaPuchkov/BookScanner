@@ -27,7 +27,9 @@ describe('extra photos', () => {
   it('names the shop in Russian, «Джолли Бук» for an unknown store', () => {
     expect(shopName('Jolly White')).toBe('Джолли Уайт');
     expect(shopName(' jolly hunter ')).toBe('Джолли Хантер');
-    expect(shopName('Jolly Red')).toBe('Джолли Бук');
+    expect(shopName('Jolly Red')).toBe('Джолли Ред');
+    expect(shopName('Jolly Brown')).toBe('Джолли Браун');
+    expect(shopName('Jolly Grey')).toBe('Джолли Бук');
     expect(shopName(null)).toBe('Джолли Бук');
   });
 

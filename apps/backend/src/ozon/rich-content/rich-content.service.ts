@@ -6,6 +6,8 @@ import { Book } from '../../books/entities/book.entity';
 import { SettingsService } from '../../settings/settings.service';
 import { OzonApiClient } from '../ozon-api.client';
 import { ContentScopeService } from '../content-scope.service';
+import { ContentCheckService } from '../content-check/content-check.service';
+import { notRejectedSql } from '../content-check/content-check';
 import { buildRichContent, OZON_ATTR_RICH_CONTENT, RichPhoto } from './rich-content.builder';
 
 export const RICH_CONTENT_ENABLED_KEY = 'ozon_rich_content_enabled';
@@ -50,6 +52,7 @@ export class RichContentService {
     private readonly settingsService: SettingsService,
     private readonly ozonApiClient: OzonApiClient,
     private readonly scope: ContentScopeService,
+    private readonly checks: ContentCheckService,
   ) {}
 
   isEnabled(): Promise<boolean> {
@@ -119,7 +122,7 @@ export class RichContentService {
         `SELECT b.id, b.sku, b.title, b.author, b.publisher, b."yearPublished", b."coverType", b."paperType",
                 b."pageCount", b."printRun", b.language, b.isbn, b.condition, b.annotation, op."storeId" AS "storeId"
            FROM books b LEFT JOIN ozon_products op ON op.book_id = b.id
-          WHERE b.status = $1 AND b."richContentSyncedAt" IS NULL ${inScope}
+          WHERE b.status = $1 AND b."richContentSyncedAt" IS NULL ${inScope} ${notRejectedSql('rich_content')}
           ORDER BY b.id LIMIT $2`,
         params,
       );
@@ -186,6 +189,7 @@ export class RichContentService {
               storeId,
             );
             await this.markSynced(batch.map((b) => b.id));
+            await this.checks.record('rich_content', storeId, taskId, batch.map((b) => b.id));
             sent += batch.length;
             this.logger.log(`Rich content: ${batch.length} sent to store ${storeKey || 'active'}, task ${taskId}`);
           } catch (error) {

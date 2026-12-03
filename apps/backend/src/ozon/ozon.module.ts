@@ -14,6 +14,9 @@ import { ExtraPhotosService } from './extra-photos/extra-photos.service';
 import { ExtraPhotosCron } from './extra-photos/extra-photos.cron';
 import { ExtraPhotosController } from './extra-photos/extra-photos.controller';
 import { ContentScopeService } from './content-scope.service';
+import { ContentCheckService } from './content-check/content-check.service';
+import { ContentCheckCron } from './content-check/content-check.cron';
+import { ContentCheckController } from './content-check/content-check.controller';
 import { ContentScopeController } from './content-scope.controller';
 import { OzonService } from './ozon.service';
 import { OzonController } from './ozon.controller';
@@ -40,7 +43,7 @@ import { Box } from '../boxes/entities/box.entity';
     PhotosModule,
     BullModule.registerQueue({ name: VIDEO_COVER_QUEUE }),
   ],
-  controllers: [OzonController, VideoCoverController, RichContentController, ExtraPhotosController, ContentScopeController, OzonPayloadConfigController],
+  controllers: [OzonController, VideoCoverController, RichContentController, ExtraPhotosController, ContentScopeController, OzonPayloadConfigController, ContentCheckController],
   providers: [
     OzonService,
     OzonApiClient,
@@ -54,6 +57,8 @@ import { Box } from '../boxes/entities/box.entity';
     ExtraPhotosService,
     ExtraPhotosCron,
     ContentScopeService,
+    ContentCheckService,
+    ContentCheckCron,
     OzonPayloadConfigService,
     OzonAttributeCatalogService,
   ],

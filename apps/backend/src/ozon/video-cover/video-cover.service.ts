@@ -22,6 +22,8 @@ import { IStorageProvider, STORAGE_PROVIDER } from '../../photos/storage/storage
 import { SettingsService } from '../../settings/settings.service';
 import { OzonApiClient } from '../ozon-api.client';
 import { ContentScopeService } from '../content-scope.service';
+import { ContentCheckService } from '../content-check/content-check.service';
+import { notRejectedSql } from '../content-check/content-check';
 import { VIDEO_COVER } from './render-video-cover';
 import { VIDEO_COVER_JOBS, VIDEO_COVER_QUEUE } from './video-cover.constants';
 
@@ -85,6 +87,7 @@ export class VideoCoverService {
     private readonly settingsService: SettingsService,
     private readonly ozonApiClient: OzonApiClient,
     private readonly scope: ContentScopeService,
+    private readonly checks: ContentCheckService,
   ) {}
 
   isEnabled(): Promise<boolean> {
@@ -271,7 +274,7 @@ export class VideoCoverService {
         await this.bookRepository.query(
           `SELECT b.id, b.sku, b."videoCoverUrl" AS url, op."storeId" AS "storeId"
              FROM books b LEFT JOIN ozon_products op ON op.book_id = b.id
-            WHERE b."videoCoverUrl" IS NOT NULL AND b."videoCoverSyncedAt" IS NULL AND b.status = $1 ${inScope}
+            WHERE b."videoCoverUrl" IS NOT NULL AND b."videoCoverSyncedAt" IS NULL AND b.status = $1 ${inScope} ${notRejectedSql('video_cover')}
             ORDER BY b.id LIMIT $2`,
           params,
         );
@@ -316,6 +319,7 @@ export class VideoCoverService {
               `UPDATE books SET "videoCoverSyncedAt" = now() WHERE id = ANY($1)`,
               [batch.map((r) => r.id)],
             );
+            await this.checks.record('video_cover', storeId, taskId, batch.map((r) => r.id));
             sent += batch.length;
             this.logger.log(`Video covers: ${batch.length} sent to store ${storeKey || 'active'}, task ${taskId}`);
           } catch (error) {

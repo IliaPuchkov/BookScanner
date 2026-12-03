@@ -7,6 +7,8 @@ import { IStorageProvider, STORAGE_PROVIDER } from '../../photos/storage/storage
 import { SettingsService } from '../../settings/settings.service';
 import { OzonApiClient } from '../ozon-api.client';
 import { ContentScopeService } from '../content-scope.service';
+import { ContentCheckService } from '../content-check/content-check.service';
+import { notRejectedSql } from '../content-check/content-check';
 import { ExtraPhotoBook, extraPhotosHash, renderExtraPhotos, shopName } from './render-extra-photos';
 
 export const EXTRA_PHOTOS_ENABLED_KEY = 'ozon_extra_photos_enabled';
@@ -56,6 +58,7 @@ export class ExtraPhotosService {
     private readonly settingsService: SettingsService,
     private readonly ozonApiClient: OzonApiClient,
     private readonly scope: ContentScopeService,
+    private readonly checks: ContentCheckService,
   ) {}
 
   isEnabled(): Promise<boolean> {
@@ -117,7 +120,7 @@ export class ExtraPhotosService {
                 b."pageCount", b."printRun", b.language, b.isbn, b.condition, b.annotation,
                 b."extraPhotosUrls", b."extraPhotosHash", op."storeId" AS "storeId"
            FROM books b LEFT JOIN ozon_products op ON op.book_id = b.id
-          WHERE b.status = $1 AND b."extraPhotosSyncedAt" IS NULL ${inScope}
+          WHERE b.status = $1 AND b."extraPhotosSyncedAt" IS NULL ${inScope} ${notRejectedSql('extra_photos')}
             AND EXISTS (SELECT 1 FROM book_photos p WHERE p.book_id = b.id)
           ORDER BY b.id LIMIT $2`,
         params,
@@ -183,6 +186,7 @@ export class ExtraPhotosService {
             await this.bookRepository.query(`UPDATE books SET "extraPhotosSyncedAt" = now() WHERE id = ANY($1)`, [
               batch.map((r) => r.book.id),
             ]);
+            await this.checks.record('extra_photos', storeId, taskId, batch.map((r) => r.book.id));
             result.sent += batch.length;
             this.logger.log(`Extra photos: ${batch.length} sent to store ${storeKey || 'active'}, task ${taskId}`);
           } catch (error) {

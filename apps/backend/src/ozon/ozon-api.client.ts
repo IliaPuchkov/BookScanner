@@ -214,6 +214,36 @@ export class OzonApiClient {
   }
 
   /**
+   * What Ozon shows now for up to 1000 offer_ids of one store: number of pictures and the ids of
+   * the filled attributes (complex ones included). Products Ozon doesn't know are missing.
+   */
+  async getProductStates(
+    offerIds: string[],
+    storeId?: string,
+  ): Promise<Map<string, { pictures: number; attributeIds: Set<number> }>> {
+    const credentials = storeId
+      ? await this.getCredentialsForStore(storeId)
+      : await this.getCredentials();
+    const states = new Map<string, { pictures: number; attributeIds: Set<number> }>();
+    if (!offerIds.length) return states;
+    type Attr = { id: number; values?: Array<{ value?: string }> };
+    const attrs = await this.post<{
+      result: Array<{ offer_id: string; primary_image?: string; images?: string[]; attributes?: Attr[]; complex_attributes?: Attr[] }>;
+    }>(
+      '/v4/product/info/attributes',
+      { filter: { offer_id: offerIds, visibility: 'ALL' }, limit: offerIds.length },
+      credentials,
+    );
+    const filled = (a: Attr) => a?.values?.some((v) => `${v.value ?? ''}`.trim());
+    for (const p of attrs.result ?? []) {
+      const pictures = new Set([p.primary_image, ...(p.images ?? [])].filter(Boolean)).size;
+      const ids = [...(p.attributes ?? []), ...(p.complex_attributes ?? [])].filter((a) => a && filled(a)).map((a) => a.id);
+      states.set(p.offer_id, { pictures, attributeIds: new Set(ids) });
+    }
+    return states;
+  }
+
+  /**
    * Replaces the photo lists of existing products (nothing else changes); `images` = the full list
    * in gallery order, the first one is the main photo. Up to 100 products per call. v1 of this
    * method was switched off on 2026-10-01. Returns the task id for /v1/product/import/info.
