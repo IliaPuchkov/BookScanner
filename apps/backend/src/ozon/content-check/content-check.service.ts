@@ -3,7 +3,7 @@ import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Book } from '../../books/entities/book.entity';
 import { OzonApiClient } from '../ozon-api.client';
-import { CONTENT_KINDS, ContentKind, isApplied, rejectionReason } from './content-check';
+import { CONTENT_KINDS, ContentKind, isApplied, NO_REASON, rejectionReason } from './content-check';
 
 /** Ozon applies a change within minutes (photos are downloaded first); check after that */
 const CHECK_DELAY_MIN = 15;
@@ -136,10 +136,18 @@ export class ContentCheckService {
         this.logger.warn(`Content check: import info of task ${row.taskId} failed — ${error}`);
       }
     }
+    // no task (checks of old sends) or a task without error-level messages: the card's own errors
+    const unexplained = failed.filter((b) => states.has(b.sku) && (!reasons.get(b.sku) || reasons.get(b.sku) === NO_REASON));
+    if (unexplained.length) {
+      try {
+        const cardErrors = await this.ozonApiClient.getProductErrors(unexplained.map((b) => b.sku), storeId);
+        for (const [sku, texts] of cardErrors) reasons.set(sku, texts.join('; ').slice(0, 1000));
+      } catch (error) {
+        this.logger.warn(`Content check: product errors lookup failed — ${error}`);
+      }
+    }
     for (const b of failed) {
-      const reason = states.has(b.sku)
-        ? reasons.get(b.sku) ?? 'Ozon не применил изменение (без пояснения)'
-        : 'Товар не найден на Ozon в этом магазине';
+      const reason = states.has(b.sku) ? reasons.get(b.sku) ?? NO_REASON : 'Товар не найден на Ozon в этом магазине';
       await this.bookRepository.query(
         `INSERT INTO ozon_content_errors ("bookId", kind, "storeId", reason, "taskId") VALUES ($1, $2, $3, $4, $5)
          ON CONFLICT ("bookId", kind) DO UPDATE

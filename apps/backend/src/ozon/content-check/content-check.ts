@@ -39,9 +39,11 @@ export function isApplied(
   return state.attributeIds.has(21845);
 }
 
-/** Ozon's reason from /v1/product/import/info: error-level messages, else a generic text. */
+export const NO_REASON = 'Ozon не применил изменение (без пояснения)';
+
+/** Ozon's reason from /v1/product/import/info: error-level messages, else NO_REASON. */
 export function rejectionReason(errors: Array<{ code?: string; message?: string; level?: string }> | undefined): string {
-  const list = (errors ?? []).filter((e) => e.level === 'error' || e.level === 'critical');
-  if (!list.length) return 'Ozon не применил изменение (без пояснения)';
+  const list = (errors ?? []).filter((e) => /error|critical/i.test(e.level ?? ''));
+  if (!list.length) return NO_REASON;
   return [...new Set(list.map((e) => (e.message || e.code || '').trim()).filter(Boolean))].join('; ').slice(0, 1000);
 }

@@ -244,6 +244,32 @@ export class OzonApiClient {
   }
 
   /**
+   * Ozon's own complaints about up to 1000 products (offer_id → error-level texts) from
+   * /v3/product/info/list: why it refuses changes (year vs category, banned hashtag, …).
+   */
+  async getProductErrors(offerIds: string[], storeId?: string): Promise<Map<string, string[]>> {
+    const credentials = storeId
+      ? await this.getCredentialsForStore(storeId)
+      : await this.getCredentials();
+    const out = new Map<string, string[]>();
+    if (!offerIds.length) return out;
+    type OzonError = { code?: string; level?: string; texts?: { message?: string; description?: string } };
+    const res = await this.post<{ items?: Array<{ offer_id: string; errors?: OzonError[] }> }>(
+      '/v3/product/info/list',
+      { offer_id: offerIds },
+      credentials,
+    );
+    for (const item of res.items ?? []) {
+      const texts = (item.errors ?? [])
+        .filter((e) => /error|critical/i.test(e.level ?? ''))
+        .map((e) => (e.texts?.message || e.texts?.description || e.code || '').trim())
+        .filter(Boolean);
+      if (texts.length) out.set(item.offer_id, [...new Set(texts)]);
+    }
+    return out;
+  }
+
+  /**
    * Replaces the photo lists of existing products (nothing else changes); `images` = the full list
    * in gallery order, the first one is the main photo. Up to 100 products per call. v1 of this
    * method was switched off on 2026-10-01. Returns the task id for /v1/product/import/info.
