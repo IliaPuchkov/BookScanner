@@ -34,7 +34,7 @@ export type ExtraPhotoBook = Pick<
   | 'annotation'
 >;
 
-/** Russian shop name on the images, by Ozon store name. */
+/** Standard Russian shop name on the images, by Ozon store name (the admin may set another one). */
 const SHOP_NAMES: Record<string, string> = {
   'jolly white': 'Джолли Уайт',
   'jolly hunter': 'Джолли Хантер',
@@ -43,6 +43,36 @@ const SHOP_NAMES: Record<string, string> = {
 };
 export function shopName(storeName: string | null | undefined): string {
   return SHOP_NAMES[(storeName ?? '').trim().toLowerCase()] ?? 'Джолли Бук';
+}
+
+export const SHOP_NAME_MAX = 30;
+
+/** Shop name of a store: the admin's one (setting, by store id), else the standard one. */
+export function resolveShopName(
+  store: { id: string; name: string } | undefined,
+  custom: Record<string, string> | null | undefined,
+): string {
+  const own = store && custom?.[store.id]?.trim();
+  return own || shopName(store?.name);
+}
+
+/** Cleans the admin's names: trimmed, single spaces; empty or standard ones are dropped. Throws on a too long one. */
+export function cleanShopNames(
+  names: Record<string, unknown>,
+  stores: Array<{ id: string; name: string }>,
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const store of stores) {
+    const raw = names[store.id];
+    if (typeof raw !== 'string') continue;
+    const value = raw.replace(/\s+/g, ' ').trim();
+    if (!value || value === shopName(store.name)) continue;
+    if (value.length > SHOP_NAME_MAX) {
+      throw new Error(`«${store.name}»: не длиннее ${SHOP_NAME_MAX} символов`);
+    }
+    out[store.id] = value;
+  }
+  return out;
 }
 
 /** Identifies what the images were drawn from: another hash = outdated images. */
@@ -287,7 +317,13 @@ const pin = (d: number) =>
 async function noteCard(cover: Buffer, shop: string): Promise<Buffer> {
   const cw = W - 2 * PAD;
   const layers: sharp.OverlayOptions[] = [];
-  const name = await fitText(shop.toUpperCase(), 'display', [190, 160, 130], CREAM, cw, 230, 'centre');
+  let name = await fitText(shop.toUpperCase(), 'display', [190, 160, 130, 110, 95, 80], CREAM, cw, 230, 'centre');
+  if (name.width > cw || name.height > 230) {
+    // one long word can't wrap: shrink the picture
+    const buf = await sharp(name.buf).resize(cw, 230, { fit: 'inside' }).png().toBuffer();
+    const meta = await sharp(buf).metadata();
+    name = { buf, width: meta.width ?? 0, height: meta.height ?? 0 };
+  }
   layers.push({ input: name.buf, top: 50, left: centre(name.width) });
   const slogan = await text('возвращаем книгам дом', 'hand', 78, CREAM, cw, 'centre');
   layers.push({ input: slogan.buf, top: 40 + name.height, left: centre(slogan.width) });

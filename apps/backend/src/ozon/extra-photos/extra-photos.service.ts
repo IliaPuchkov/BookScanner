@@ -1,4 +1,4 @@
-import { Inject, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { BookStatus } from '@bookscanner/shared';
@@ -9,11 +9,20 @@ import { OzonApiClient } from '../ozon-api.client';
 import { ContentScopeService } from '../content-scope.service';
 import { ContentCheckService } from '../content-check/content-check.service';
 import { notRejectedSql } from '../content-check/content-check';
-import { ExtraPhotoBook, extraPhotosHash, renderExtraPhotos, shopName } from './render-extra-photos';
+import {
+  cleanShopNames,
+  ExtraPhotoBook,
+  extraPhotosHash,
+  renderExtraPhotos,
+  resolveShopName,
+  shopName,
+} from './render-extra-photos';
 
 export const EXTRA_PHOTOS_ENABLED_KEY = 'ozon_extra_photos_enabled';
 /** trial cap: at most this many books get extra photos in total (within the scope); 0 = no cap */
 export const EXTRA_PHOTOS_MAX_BOOKS_KEY = 'ozon_extra_photos_max_books';
+/** JSON { [storeId]: name }: the shop name drawn on the images when not the standard one */
+export const EXTRA_PHOTOS_SHOP_NAMES_KEY = 'ozon_extra_photos_shop_names';
 
 /** books drawn per cron run (~1–2 s each on the server) */
 const RENDER_PER_RUN = 60;
@@ -36,6 +45,17 @@ export interface ExtraPhotosStatus {
   enabled: boolean;
   published: number;
   rendered: number;
+  synced: number;
+}
+
+export interface ShopNameRow {
+  storeId: string;
+  storeName: string;
+  /** what is drawn now */
+  shopName: string;
+  /** the standard one (by store name) */
+  standard: string;
+  /** books of the store Ozon already has the extra photos of */
   synced: number;
 }
 
@@ -73,6 +93,74 @@ export class ExtraPhotosService {
       description: 'Доп. фото на Ozon: «Об издании», «О книге», «Состояние» и записка магазина после фото книги',
     });
     return this.status();
+  }
+
+  private async customShopNames(): Promise<Record<string, string>> {
+    try {
+      const v = await this.settingsService.getValue<Record<string, string>>(EXTRA_PHOTOS_SHOP_NAMES_KEY, {});
+      return v && typeof v === 'object' && !Array.isArray(v) ? v : {};
+    } catch {
+      return {}; // broken JSON → the standard names
+    }
+  }
+
+  /** Every configured store with the shop name drawn on its images. */
+  async shopNames(): Promise<ShopNameRow[]> {
+    const [stores, custom, scope] = await Promise.all([
+      this.ozonApiClient.getAllStores(),
+      this.customShopNames(),
+      this.scope.get(),
+    ]);
+    const counts: Array<{ storeId: string; n: number }> = await this.bookRepository.query(
+      `SELECT COALESCE(NULLIF(op."storeId", ''), $1) AS "storeId", count(*)::int AS n
+         FROM books b JOIN ozon_products op ON op.book_id = b.id
+        WHERE b."extraPhotosSyncedAt" IS NOT NULL GROUP BY 1`,
+      [scope.activeStoreId ?? ''],
+    );
+    const synced = new Map(counts.map((c) => [c.storeId, c.n]));
+    return stores.map((s) => ({
+      storeId: s.id,
+      storeName: s.name,
+      shopName: resolveShopName(s, custom),
+      standard: shopName(s.name),
+      synced: synced.get(s.id) ?? 0,
+    }));
+  }
+
+  /**
+   * Saves the admin's shop names (empty = the standard one). New images get the new name; with
+   * `redraw` the books of stores whose name changed are drawn and sent again by the cron.
+   */
+  async setShopNames(names: Record<string, unknown>, redraw: boolean): Promise<{ stores: ShopNameRow[]; redrawn: number }> {
+    const before = await this.shopNames();
+    const stores = before.map((r) => ({ id: r.storeId, name: r.storeName }));
+    let clean: Record<string, string>;
+    try {
+      clean = cleanShopNames(names, stores);
+    } catch (error) {
+      throw new BadRequestException((error as Error).message);
+    }
+    await this.settingsService.upsert({
+      key: EXTRA_PHOTOS_SHOP_NAMES_KEY,
+      value: JSON.stringify(clean),
+      valueType: 'json',
+      description: 'Доп. фото на Ozon: название магазина на картинках по id магазина (нет — стандартное)',
+    });
+    const changed = before.filter((r) => resolveShopName({ id: r.storeId, name: r.storeName }, clean) !== r.shopName);
+    let redrawn = 0;
+    if (redraw && changed.length) {
+      const { activeStoreId } = await this.scope.get();
+      // raw SQL: must not bump updatedAt; the cron sees a new hash and draws the images again
+      const [, n] = await this.bookRepository.query(
+        `UPDATE books b SET "extraPhotosSyncedAt" = NULL FROM ozon_products op
+          WHERE op.book_id = b.id AND b."extraPhotosSyncedAt" IS NOT NULL
+            AND COALESCE(NULLIF(op."storeId", ''), $2) = ANY($1)`,
+        [changed.map((r) => r.storeId), activeStoreId ?? ''],
+      );
+      redrawn = Number(n) || 0;
+      this.logger.log(`Extra photos: shop name changed, ${redrawn} books will be drawn again`);
+    }
+    return { stores: await this.shopNames(), redrawn };
   }
 
   /** Extra photo URLs to append on (re)publication, so an import doesn't drop them; [] when off / out of scope. */
@@ -135,7 +223,8 @@ export class ExtraPhotosService {
       const photos = new Map<string, PhotoRow[]>();
       for (const p of photoRows) photos.set(p.bookId, [...(photos.get(p.bookId) ?? []), p]);
 
-      const storeNames = new Map((await this.ozonApiClient.getAllStores()).map((s) => [s.id, s.name]));
+      const stores = new Map((await this.ozonApiClient.getAllStores()).map((s) => [s.id, s]));
+      const customNames = await this.customShopNames();
 
       // 1. draw what is missing or outdated
       const ready: Array<{ book: BookRow; images: string[] }> = [];
@@ -143,7 +232,7 @@ export class ExtraPhotosService {
         const own = photos.get(book.id) ?? [];
         const ownUrls = own.map((p) => p.fileUrl);
         try {
-          const shop = shopName(storeNames.get(book.storeId || scope.activeStoreId || ''));
+          const shop = resolveShopName(stores.get(book.storeId || scope.activeStoreId || ''), customNames);
           const hash = extraPhotosHash(book, ownUrls.slice(0, PHOTOS_USED), shop);
           let extra = book.extraPhotosUrls;
           if (!extra?.length || book.extraPhotosHash !== hash) {

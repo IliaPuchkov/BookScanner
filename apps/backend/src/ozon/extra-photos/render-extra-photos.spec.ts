@@ -1,5 +1,33 @@
 import sharp from 'sharp';
-import { EXTRA_PHOTOS, extraPhotosHash, renderExtraPhotos, shopName, type ExtraPhotoBook } from './render-extra-photos';
+import {
+  EXTRA_PHOTOS,
+  cleanShopNames,
+  extraPhotosHash,
+  renderExtraPhotos,
+  resolveShopName,
+  shopName,
+  type ExtraPhotoBook,
+} from './render-extra-photos';
+
+describe('shop names set by the admin', () => {
+  const stores = [
+    { id: 'w', name: 'Jolly White' },
+    { id: 'g', name: 'Jolly Grey' },
+  ];
+
+  it('uses the admin name, else the standard one', () => {
+    expect(resolveShopName(stores[1], { g: 'Джолли Грей' })).toBe('Джолли Грей');
+    expect(resolveShopName(stores[0], { g: 'Джолли Грей' })).toBe('Джолли Уайт');
+    expect(resolveShopName(stores[0], { w: '  ' })).toBe('Джолли Уайт');
+    expect(resolveShopName(undefined, { g: 'x' })).toBe('Джолли Бук');
+  });
+
+  it('cleans names: spaces, empty, standard and unknown stores dropped', () => {
+    expect(cleanShopNames({ w: 'Джолли Уайт', g: '  Джолли   Грей ', x: 'чужой' }, stores)).toEqual({ g: 'Джолли Грей' });
+    expect(cleanShopNames({ w: '', g: 5 }, stores)).toEqual({});
+    expect(() => cleanShopNames({ g: 'я'.repeat(31) }, stores)).toThrow('не длиннее 30');
+  });
+});
 
 const book: ExtraPhotoBook = {
   title: 'Записки о Пушкине. Письма',

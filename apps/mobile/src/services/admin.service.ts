@@ -72,6 +72,16 @@ export interface RichContentStatus {
   synced: number;
 }
 
+/** Mirror of backend ExtraPhotosService ShopNameRow: the shop name drawn on a store's extra photos */
+export interface ShopNameRow {
+  storeId: string;
+  storeName: string;
+  shopName: string;
+  standard: string;
+  /** books of the store Ozon already has the extra photos of */
+  synced: number;
+}
+
 /** Mirror of backend `ozon/extra-photos/extra-photos.service.ts` ExtraPhotosStatus (counts within the content scope) */
 export interface ExtraPhotosStatus {
   enabled: boolean;
@@ -246,6 +256,23 @@ export const adminService = {
 
   async setExtraPhotosEnabled(enabled: boolean): Promise<ExtraPhotosStatus> {
     const { data } = await api.put<ExtraPhotosStatus>('/ozon/extra-photos/enabled', { enabled });
+    return data;
+  },
+
+  async getShopNames(): Promise<ShopNameRow[]> {
+    const { data } = await api.get<ShopNameRow[]>('/ozon/extra-photos/shop-names');
+    return data;
+  },
+
+  /** names: { [storeId]: name }, '' = the standard one; redraw = draw and send again what was already sent */
+  async setShopNames(
+    names: Record<string, string>,
+    redraw: boolean,
+  ): Promise<{ stores: ShopNameRow[]; redrawn: number }> {
+    const { data } = await api.put<{ stores: ShopNameRow[]; redrawn: number }>('/ozon/extra-photos/shop-names', {
+      names,
+      redraw,
+    });
     return data;
   },
 
