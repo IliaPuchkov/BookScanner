@@ -16,6 +16,9 @@ export interface AiErrorInfo {
    * recitation stop on that content, so the same model won't do better on a retry.
    */
   generationAborted?: boolean;
+  /** 403 "Контент отклонён модерацией провайдера": the model refuses this book's photos — another
+   * model may not. Not retryable with the same model. */
+  contentRejected?: boolean;
   /** Short Russian text for the admin (app alert, ocr_results.errorMessage). */
   userMessage: string;
 }
@@ -79,6 +82,14 @@ export function classifyAiError(err: unknown): AiErrorInfo {
   if (status === 402) {
     return { status, retryable: false, userMessage: 'Недостаточно средств на балансе Polza.AI' };
   }
+  if (status === 403 && /модерац/i.test(message)) {
+    return {
+      status,
+      retryable: false,
+      contentRejected: true,
+      userMessage: 'ИИ отклонил фото этой книги по правилам модерации',
+    };
+  }
   if (status === 401 || status === 403) {
     return { status, retryable: false, userMessage: 'Polza.AI отклонил ключ API (POLZA_AI_API_KEY)' };
   }
@@ -92,18 +103,31 @@ export const DEFAULT_FALLBACK_MODEL = 'qwen/qwen3-vl-235b-a22b-instruct';
 /** Failures of the primary model in a row after which the rest of the call uses the fallback. */
 export const FALLBACK_AFTER_FAILURES = 2;
 
+/** Default for the `vision_ai_fallback_daily_limit` setting: fallback answers per day (Moscow
+ * date). gpt-6-luna costs ~0.5 ₽ per book vs Gemini's ~0.05 ₽, so 100 ≈ 50 ₽ a day at most. */
+export const DEFAULT_FALLBACK_DAILY_LIMIT = 100;
+
 /**
- * Switch to the fallback model? Only for the model's own trouble (overload, provider limit, aborted
- * generation): after FALLBACK_AFTER_FAILURES of them, or at once when Polza's per-model limit
- * says to wait longer than 5 s, or the model stopped the answer itself (book-specific, see
- * `generationAborted`). Not for our photo failing to download — another model won't help.
+ * - `book`: this book fails on the primary model (aborted answer, moderation) — always worth it.
+ * - `overload`: the primary is overloaded or down — only where a person waits (the card's preview).
+ *   In the queue such a job is retried later instead: on 2026-12-12/13 a Polza outage of
+ *   Gemini sent nearly every queued book to the fallback at 11× the price.
  */
-export function shouldUseFallback(info: AiErrorInfo, primaryFailures: number): boolean {
-  if (!info.retryable) return false;
-  if (info.status === 400 || info.status === undefined) return false;
-  if (info.retryAfterMs !== undefined && info.retryAfterMs > 5000) return true;
-  if (info.generationAborted) return true;
-  return primaryFailures >= FALLBACK_AFTER_FAILURES;
+export type FallbackReason = 'book' | 'overload';
+
+/**
+ * Why to switch to the fallback model, or null. `book`: the model stopped the answer itself or
+ * rejected the photos (see `generationAborted`, `contentRejected`). `overload`: after
+ * FALLBACK_AFTER_FAILURES overloads in a row, or at once when Polza's per-model limit says to wait
+ * longer than 5 s. Never for our photo failing to download or a network error — another model
+ * won't help.
+ */
+export function fallbackReason(info: AiErrorInfo, primaryFailures: number): FallbackReason | null {
+  if (info.generationAborted || info.contentRejected) return 'book';
+  if (!info.retryable) return null;
+  if (info.status === 400 || info.status === undefined) return null;
+  if (info.retryAfterMs !== undefined && info.retryAfterMs > 5000) return 'overload';
+  return primaryFailures >= FALLBACK_AFTER_FAILURES ? 'overload' : null;
 }
 
 /**

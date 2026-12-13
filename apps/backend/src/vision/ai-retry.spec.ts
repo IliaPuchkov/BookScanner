@@ -1,4 +1,4 @@
-import { classifyAiError, parseRetryAfterMs, retryDelayMs, shouldUseFallback } from './ai-retry';
+import { classifyAiError, fallbackReason, parseRetryAfterMs, retryDelayMs } from './ai-retry';
 
 const apiError = (status: number, message = '', headers: Record<string, string> = {}) =>
   Object.assign(new Error(`${status} ${message}`), { status, headers });
@@ -70,29 +70,44 @@ describe('retryDelayMs', () => {
   });
 });
 
-describe('shouldUseFallback', () => {
+describe('fallbackReason', () => {
   const aborted = apiError(
     503,
     'Провайдер прервал генерацию для модели "google/gemini-2.5-flash-lite": ответ обрезан или повреждён. Повторите запрос.',
   );
 
-  it('switches at once when the model stopped the answer itself', () => {
+  it('book: the model stopped the answer itself — at once', () => {
     expect(classifyAiError(aborted).generationAborted).toBe(true);
-    expect(shouldUseFallback(classifyAiError(aborted), 1)).toBe(true);
+    expect(fallbackReason(classifyAiError(aborted), 1)).toBe('book');
   });
 
-  it('switches after two overloads of the primary, or a long Retry-After', () => {
+  it('book: moderation rejected the photos (not retryable with the same model)', () => {
+    const info = classifyAiError(apiError(403, 'Контент отклонён модерацией провайдера'));
+    expect(info).toMatchObject({ retryable: false, contentRejected: true });
+    expect(fallbackReason(info, 1)).toBe('book');
+  });
+
+  it('overload: after two failures of the primary, or a long Retry-After', () => {
     const overloaded = classifyAiError(apiError(429, 'Превышен лимит запросов к провайдеру'));
-    expect(shouldUseFallback(overloaded, 1)).toBe(false);
-    expect(shouldUseFallback(overloaded, 2)).toBe(true);
-    expect(shouldUseFallback(classifyAiError(apiError(429, '', { 'retry-after': '40' })), 1)).toBe(true);
-    expect(shouldUseFallback(classifyAiError(apiError(429, '', { 'retry-after': '3' })), 1)).toBe(false);
+    expect(fallbackReason(overloaded, 1)).toBeNull();
+    expect(fallbackReason(overloaded, 2)).toBe('overload');
+    expect(fallbackReason(classifyAiError(apiError(429, '', { 'retry-after': '40' })), 1)).toBe('overload');
+    expect(fallbackReason(classifyAiError(apiError(429, '', { 'retry-after': '3' })), 1)).toBeNull();
   });
 
-  it('keeps the model when another one would not help', () => {
+  it('overload: a Polza outage (2026-12-13) is an overload, not a book problem', () => {
+    const outage = classifyAiError(
+      apiError(503, 'Внешний провайдер отклонил доступ. Поддержка уже уведомлена и восстанавливает подключение'),
+    );
+    expect(fallbackReason(outage, 1)).toBeNull();
+    expect(fallbackReason(outage, 2)).toBe('overload');
+  });
+
+  it('never when another model would not help', () => {
     const photo = classifyAiError(apiError(400, 'Received 522 status code when fetching image from URL'));
-    expect(shouldUseFallback(photo, 5)).toBe(false);
-    expect(shouldUseFallback(classifyAiError(apiError(401)), 5)).toBe(false);
-    expect(shouldUseFallback(classifyAiError(new Error('fetch failed')), 5)).toBe(false);
+    expect(fallbackReason(photo, 5)).toBeNull();
+    expect(fallbackReason(classifyAiError(apiError(401)), 5)).toBeNull();
+    expect(fallbackReason(classifyAiError(apiError(403, 'Forbidden')), 5)).toBeNull();
+    expect(fallbackReason(classifyAiError(new Error('fetch failed')), 5)).toBeNull();
   });
 });

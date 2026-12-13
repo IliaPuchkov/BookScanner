@@ -2,7 +2,8 @@ import { Injectable, Logger, Inject, HttpException, HttpStatus } from "@nestjs/c
 import {
   classifyAiError,
   retryDelayMs,
-  shouldUseFallback,
+  fallbackReason,
+  DEFAULT_FALLBACK_DAILY_LIMIT,
   DEFAULT_FALLBACK_MODEL,
 } from "./ai-retry";
 import { InjectQueue } from "@nestjs/bullmq";
@@ -86,14 +87,17 @@ export class VisionService {
    * out on a long retry); a queue job can take longer. The deadline only stops new attempts, so leave
    * room for one more request after it.
    */
-  private readonly PREVIEW_AI_BUDGET = { maxAttempts: 5, deadlineMs: 80_000 };
-  private readonly JOB_AI_BUDGET = { maxAttempts: 6, deadlineMs: 150_000 };
+  // overloadFallback: use the (11× dearer) fallback model when the primary is overloaded or down —
+  // only where a person waits. A queue job is retried later instead (JOB_OPTS backoff).
+  private readonly PREVIEW_AI_BUDGET = { maxAttempts: 5, deadlineMs: 80_000, overloadFallback: true };
+  private readonly JOB_AI_BUDGET = { maxAttempts: 6, deadlineMs: 150_000, overloadFallback: false };
 
   private readonly JOB_OPTS = {
     removeOnComplete: 100,
     removeOnFail: 200,
-    attempts: 3,
-    backoff: { type: "exponential" as const, delay: 3000 },
+    // A Polza outage lasts minutes to hours: retry the job after 1, 2, 4, 8 min, not seconds
+    attempts: 5,
+    backoff: { type: "exponential" as const, delay: 60_000 },
   };
 
   // ─── Queue ────────────────────────────────────────────────────────────────
@@ -147,7 +151,7 @@ export class VisionService {
     try {
       ocrResult = await this.ocrResultRepository.save(ocrResult);
 
-      const { extractor, imageUrls, availablePhotos, prompt, fallbackModel } =
+      const { extractor, imageUrls, availablePhotos, prompt, fallback } =
         await this.prepareExtractor(bookId, photos);
 
       const { result, extractedData } = await this.runAiWithRetry(
@@ -156,7 +160,7 @@ export class VisionService {
         imageUrls,
         prompt,
         this.JOB_AI_BUDGET,
-        fallbackModel,
+        fallback,
       );
 
       // 1a: the AI's answer, normalized; 1b: price formula + card defaults (marked as such)
@@ -211,7 +215,7 @@ export class VisionService {
     try {
       ocrResult = await this.ocrResultRepository.save(ocrResult);
 
-      const { extractor, imageUrls, availablePhotos, prompt, fallbackModel } =
+      const { extractor, imageUrls, availablePhotos, prompt, fallback } =
         await this.prepareExtractor(bookId, photos);
 
       const { result, extractedData } = await this.runAiWithRetry(
@@ -220,7 +224,7 @@ export class VisionService {
         imageUrls,
         prompt,
         this.PREVIEW_AI_BUDGET,
-        fallbackModel,
+        fallback,
       );
 
       const calculatedPrice = await this.calculatePrice(extractedData.price ?? undefined);
@@ -262,10 +266,16 @@ export class VisionService {
       this.getDefaultPrompt(),
     );
 
-    // Used when the primary model is overloaded (see shouldUseFallback); "" turns it off
+    // Used when the primary model fails (see fallbackReason); "" turns it off
     const fallbackModel = (
       await this.settingsService.getValue<string>("vision_ai_fallback_model", DEFAULT_FALLBACK_MODEL)
     )?.trim();
+    const fallbackDailyLimit = Number(
+      await this.settingsService.getValue<string | number>(
+        "vision_ai_fallback_daily_limit",
+        DEFAULT_FALLBACK_DAILY_LIMIT,
+      ),
+    );
 
     const extractor = new GeminiVisionExtractor(apiKey);
     const availablePhotos = photos
@@ -286,7 +296,16 @@ export class VisionService {
       );
     }
 
-    return { extractor, imageUrls, availablePhotos, prompt, fallbackModel };
+    return {
+      extractor,
+      imageUrls,
+      availablePhotos,
+      prompt,
+      fallback: {
+        model: fallbackModel,
+        dailyLimit: Number.isFinite(fallbackDailyLimit) ? fallbackDailyLimit : DEFAULT_FALLBACK_DAILY_LIMIT,
+      },
+    };
   }
 
   /**
@@ -317,9 +336,10 @@ export class VisionService {
     extractor: GeminiVisionExtractor,
     imageUrls: string[],
     prompt: string,
-    budget: { maxAttempts: number; deadlineMs: number },
-    fallbackModel?: string,
+    budget: { maxAttempts: number; deadlineMs: number; overloadFallback: boolean },
+    fallback: { model?: string; dailyLimit: number },
   ): Promise<{ result: IExtractionResult; extractedData: IExtractionResult }> {
+    const fallbackModel = fallback.model;
     let result: IExtractionResult | undefined;
     let model = DEFAULT_VISION_MODEL;
     let primaryFailures = 0;
@@ -343,6 +363,7 @@ export class VisionService {
           `isbn=${JSON.stringify(result.isbn)}, ` +
           `price=${result.price}`,
         );
+        if (model !== DEFAULT_VISION_MODEL) await this.countFallbackUse(bookId);
         if (result.title || result.author || result.isbn) {
           this.logger.log(`[${bookId}] AI returned key fields on attempt ${attempt}`);
           break;
@@ -364,21 +385,28 @@ export class VisionService {
         const msg = err instanceof Error ? err.message : String(err);
         const info = classifyAiError(err);
         if (model === DEFAULT_VISION_MODEL && info.retryable) primaryFailures++;
-        const switchModel =
-          !!fallbackModel &&
-          fallbackModel !== model &&
-          model === DEFAULT_VISION_MODEL &&
-          shouldUseFallback(info, primaryFailures);
+        const reason =
+          fallbackModel && fallbackModel !== model && model === DEFAULT_VISION_MODEL
+            ? fallbackReason(info, primaryFailures)
+            : null;
+        let switchModel =
+          reason === "book" || (reason === "overload" && budget.overloadFallback);
+        if (switchModel && !(await this.fallbackAllowedToday(fallback.dailyLimit))) {
+          this.logger.warn(
+            `[${bookId}] fallback ${fallbackModel} skipped: daily limit ${fallback.dailyLimit} reached`,
+          );
+          switchModel = false;
+        }
         // Another model has its own limits — no need to wait out the primary's Retry-After
         const pause = switchModel ? 1000 : retryDelayMs(attempt, info);
         const canRetry =
-          info.retryable &&
+          (info.retryable || switchModel) &&
           attempt < budget.maxAttempts &&
           Date.now() - startedAt + pause <= budget.deadlineMs;
         this.logger.error(
           `[${bookId}] AI attempt ${attempt} threw (status=${info.status ?? "-"}): ${msg}` +
             (canRetry
-              ? ` — retrying in ${(pause / 1000).toFixed(1)}s${switchModel ? ` with fallback ${fallbackModel}` : ""}`
+              ? ` — retrying in ${(pause / 1000).toFixed(1)}s${switchModel ? ` with fallback ${fallbackModel} (${reason})` : ""}`
               : " — giving up"),
         );
         if (!canRetry) {
@@ -403,6 +431,39 @@ export class VisionService {
     }
 
     return { result: result!, extractedData };
+  }
+
+  /** Redis key of today's fallback answers (Moscow date, like Polza's daily limits). */
+  private fallbackCounterKey(): string {
+    const moscow = new Date(Date.now() + 3 * 3600_000).toISOString().slice(0, 10);
+    return `vision:fallback-used:${moscow}`;
+  }
+
+  /** Under the daily limit of fallback answers? A Redis failure allows it (better a dear answer
+   * than none); limit ≤ 0 = no fallback at all. */
+  private async fallbackAllowedToday(limit: number): Promise<boolean> {
+    if (limit <= 0) return false;
+    try {
+      const redis = await this.extractionQueue.client;
+      const used = Number(await redis.get(this.fallbackCounterKey())) || 0;
+      return used < limit;
+    } catch (e) {
+      this.logger.warn(`fallback counter read failed: ${(e as Error)?.message}`);
+      return true;
+    }
+  }
+
+  /** Counts every answer the fallback model gave (Polza charges for answers, not for errors). */
+  private async countFallbackUse(bookId: string): Promise<void> {
+    try {
+      const redis = await this.extractionQueue.client;
+      const key = this.fallbackCounterKey();
+      const used = await redis.incr(key);
+      if (used === 1) await redis.expire(key, 3 * 24 * 3600);
+      this.logger.log(`[${bookId}] fallback answers today: ${used}`);
+    } catch (e) {
+      this.logger.warn(`[${bookId}] fallback counter update failed: ${(e as Error)?.message}`);
+    }
   }
 
   private buildUpdatePayload(
