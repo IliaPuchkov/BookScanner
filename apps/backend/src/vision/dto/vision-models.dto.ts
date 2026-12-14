@@ -18,3 +18,15 @@ export class SaveVisionModelsDto {
   @Max(100_000)
   fallbackDailyLimit: number;
 }
+
+export class TestVisionModelDto {
+  @ApiProperty({ example: '619_KNLU0W' })
+  @IsString()
+  @MaxLength(100)
+  sku: string;
+
+  @ApiProperty({ example: 'qwen/qwen3.5-flash-02-23' })
+  @IsString()
+  @MaxLength(200)
+  model: string;
+}

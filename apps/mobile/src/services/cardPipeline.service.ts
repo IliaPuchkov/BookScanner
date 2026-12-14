@@ -275,6 +275,23 @@ export interface VisionModelInfo {
   speed: string;
   quality: string;
   description: string;
+  /** false = not tried on our books yet, the cost is an estimate (older servers don't send it) */
+  tested?: boolean;
+}
+
+/** Answer of «Проверить на книге»: one request to the model, nothing saved. */
+export interface VisionModelTestResult {
+  book: { id: string; sku: string; title?: string | null; author?: string | null };
+  model: string;
+  photos: number;
+  /** what the card's last recognition gave (ocr_results.extractedData) */
+  saved: Record<string, unknown> | null;
+  ms: number;
+  usage: { promptTokens?: number; completionTokens?: number; costRub?: number } | null;
+  finishReason?: string;
+  result?: Record<string, unknown>;
+  error?: string;
+  rawResponse?: string | null;
 }
 
 export interface VisionModelSettings {
@@ -294,6 +311,16 @@ export interface VisionModelsOverview extends VisionModelSettings {
 export const visionModelsService = {
   async get(): Promise<VisionModelsOverview> {
     const { data } = await api.get<VisionModelsOverview>('/admin/settings/vision-models');
+    return data;
+  },
+
+  /** The server waits up to 120 s for the model */
+  async test(sku: string, model: string): Promise<VisionModelTestResult> {
+    const { data } = await api.post<VisionModelTestResult>(
+      '/admin/settings/vision-models/test',
+      { sku, model },
+      { timeout: 135_000 },
+    );
     return data;
   },
 

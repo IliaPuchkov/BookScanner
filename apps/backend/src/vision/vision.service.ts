@@ -69,6 +69,8 @@ export class VisionService {
   constructor(
     @InjectRepository(OcrResult)
     private readonly ocrResultRepository: Repository<OcrResult>,
+    @InjectRepository(Book)
+    private readonly bookRepository: Repository<Book>,
     private readonly booksService: BooksService,
     private readonly photosService: PhotosService,
     private readonly settingsService: SettingsService,
@@ -362,6 +364,72 @@ export class VisionService {
       valueType: "number",
     });
     return this.getModelsOverview();
+  }
+
+  /**
+   * Settings → «Модель ИИ» → «Проверить на книге»: one request of the book's photos to the chosen
+   * model, without retries or fallback. Nothing is written — not the card, not ocr_results, not
+   * the fallback counter. Errors come back in the body (with Polza's text) so the admin sees why.
+   */
+  async testModel(dto: { sku: string; model: string }) {
+    const model = dto.model.trim();
+    if (!isKnownVisionModel(model)) {
+      throw new HttpException("Модели нет в списке", HttpStatus.BAD_REQUEST);
+    }
+    const sku = dto.sku.trim();
+    const book = await this.bookRepository
+      .createQueryBuilder("book")
+      .select(["book.id", "book.sku", "book.title", "book.author"])
+      .where("LOWER(book.sku) = LOWER(:sku)", { sku })
+      .getOne();
+    if (!book) {
+      throw new HttpException(`Книга с артикулом «${sku}» не найдена`, HttpStatus.NOT_FOUND);
+    }
+
+    const photos = await this.photosService.findByBookId(book.id);
+    const { extractor, imageUrls, prompt } = await this.prepareExtractor(book.id, photos);
+    const saved = await this.ocrResultRepository.findOne({ where: { bookId: book.id } });
+    const base = {
+      book: { id: book.id, sku: book.sku, title: book.title, author: book.author },
+      model,
+      photos: imageUrls.length,
+      saved: (saved?.extractedData ?? null) as Record<string, unknown> | null,
+    };
+
+    const startedAt = Date.now();
+    try {
+      const { data, usage, finishReason } = await extractor.extractBookDataDetailed(
+        imageUrls.map((url) => ({ url })),
+        prompt,
+        model,
+      );
+      const ms = Date.now() - startedAt;
+      this.logger.log(`[${book.id}] model test ${model}: ${ms} ms, ${usage.costRub ?? "?"} ₽`);
+      return {
+        ...base,
+        ms,
+        usage,
+        finishReason,
+        result: this.normalizeAiResult(data as unknown as Record<string, unknown>) as unknown as Record<string, unknown>,
+      };
+    } catch (err) {
+      const ms = Date.now() - startedAt;
+      const info = classifyAiError(err);
+      const msg = err instanceof Error ? err.message : String(err);
+      this.logger.warn(`[${book.id}] model test ${model} failed after ${ms} ms: ${msg}`);
+      const e = err as { rawResponse?: string; usage?: unknown };
+      return {
+        ...base,
+        ms,
+        usage: e?.usage ?? null,
+        error: info.status
+          ? `${info.userMessage}. Ответ Polza: ${msg}`
+          : e?.rawResponse !== undefined
+            ? `Ответ модели — не JSON: ${msg}`
+            : `Нет ответа: ${msg}`,
+        rawResponse: e?.rawResponse ?? null,
+      };
+    }
   }
 
   /**

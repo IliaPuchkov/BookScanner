@@ -20,6 +20,7 @@ import {
   type VisionModelInfo,
   type VisionModelsOverview,
   type VisionModelSettings,
+  type VisionModelTestResult,
 } from "../../services/cardPipeline.service";
 import { settingsStyles as s } from "./settingsStyles";
 
@@ -43,7 +44,9 @@ function ModelInfo({ model }: { model: VisionModelInfo }) {
         {model.provider} · {model.id}
       </AppText>
       <View style={styles.facts}>
-        <AppText style={styles.fact}>≈ {rub(model.costPerBookRub)} за книгу</AppText>
+        <AppText style={styles.fact}>
+          ≈ {rub(model.costPerBookRub)} за книгу{model.tested === false ? " (оценка)" : ""}
+        </AppText>
         <AppText style={styles.fact}>1000 книг ≈ {rub(model.costPerBookRub * 1000)}</AppText>
         <AppText style={styles.fact}>Ответ: {model.speed}</AppText>
         <AppText style={styles.fact}>Качество: {model.quality}</AppText>
@@ -142,7 +145,9 @@ function ModelSelect({
                   >
                     <AppText style={styles.itemName}>{m.name}</AppText>
                     <AppText style={styles.itemSub}>
-                      {off ? "Выбрана основной" : `≈ ${rub(m.costPerBookRub)} за книгу · ${m.speed}`}
+                      {off
+                        ? "Выбрана основной"
+                        : `≈ ${rub(m.costPerBookRub)} за книгу · ${m.tested === false ? "не проверена" : m.speed}`}
                     </AppText>
                   </TouchableOpacity>
                   <InfoButton
@@ -162,6 +167,193 @@ function ModelSelect({
       )}
 
       {!open && selected && infoFor === selected.id && <ModelInfo model={selected} />}
+    </View>
+  );
+}
+
+/** Fields of the AI answer shown side by side: this model vs the card's last recognition */
+const TEST_FIELDS: Array<{ key: string; label: string }> = [
+  { key: "title", label: "Название" },
+  { key: "author", label: "Автор" },
+  { key: "isbn", label: "ISBN" },
+  { key: "publisher", label: "Издательство" },
+  { key: "yearPublished", label: "Год" },
+  { key: "pageCount", label: "Страниц" },
+  { key: "printRun", label: "Тираж" },
+  { key: "coverType", label: "Обложка" },
+  { key: "paperType", label: "Бумага" },
+  { key: "width", label: "Ширина, мм" },
+  { key: "height", label: "Высота, мм" },
+  { key: "depth", label: "Толщина, мм" },
+  { key: "weightGross", label: "Вес, г" },
+  { key: "price", label: "Цена от ИИ" },
+];
+
+function show(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "—";
+  if (Array.isArray(value)) return value.join(" ");
+  return String(value);
+}
+
+function same(a: unknown, b: unknown): boolean {
+  return show(a).trim().toLowerCase() === show(b).trim().toLowerCase();
+}
+
+/** «Проверить на книге»: one request of a book's photos to any model; nothing is saved. */
+function ModelTestCard({ models, initialModel }: { models: VisionModelInfo[]; initialModel: string }) {
+  const [sku, setSku] = useState("");
+  const [model, setModel] = useState(initialModel);
+  const [running, setRunning] = useState(false);
+  const [result, setResult] = useState<VisionModelTestResult | null>(null);
+  const [showRaw, setShowRaw] = useState(false);
+
+  const run = async () => {
+    const value = sku.trim();
+    if (!value) {
+      Alert.alert("Артикул", "Введите артикул книги, например 619_KNLU0W");
+      return;
+    }
+    setRunning(true);
+    setResult(null);
+    setShowRaw(false);
+    try {
+      setResult(await visionModelsService.test(value, model));
+    } catch (e: any) {
+      const timeout = e?.code === "ECONNABORTED";
+      Alert.alert(
+        "Ошибка",
+        timeout ? "Модель не ответила за 2 минуты" : serverMessage(e, "Не удалось проверить модель"),
+      );
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  const r = result?.result;
+  const saved = result?.saved ?? null;
+  const modelName = (id: string) => models.find((m) => m.id === id)?.name ?? id;
+
+  return (
+    <View style={s.card}>
+      <AppText style={s.sectionTitle}>Проверить модель на книге</AppText>
+      <AppText style={s.sectionDesc}>
+        Фото книги уходят в выбранную модель с текущим промптом — один запрос, без повторов и
+        запасной модели. В карточку ничего не записывается. Деньги списываются как за обычное
+        распознавание.
+      </AppText>
+
+      <AppText style={styles.limitLabel}>Артикул книги</AppText>
+      <TextInput
+        style={styles.skuInput}
+        value={sku}
+        onChangeText={setSku}
+        placeholder="619_KNLU0W"
+        placeholderTextColor="#aaa"
+        autoCapitalize="characters"
+        autoCorrect={false}
+        editable={!running}
+      />
+
+      <AppText style={[styles.limitLabel, { marginTop: 12 }]}>Модель</AppText>
+      <ModelSelect models={models} value={model} onChange={setModel} disabled={running} />
+
+      <TouchableOpacity
+        style={[s.saveBtn, { marginTop: 14 }, running && s.saveBtnDisabled]}
+        onPress={run}
+        disabled={running}
+        activeOpacity={0.8}
+      >
+        {running ? (
+          <View style={styles.runningRow}>
+            <ActivityIndicator color="#fff" size="small" />
+            <AppText style={s.saveBtnText}>Модель думает… до 2 минут</AppText>
+          </View>
+        ) : (
+          <AppText style={s.saveBtnText}>Проверить</AppText>
+        )}
+      </TouchableOpacity>
+
+      {result && (
+        <View style={styles.testResult}>
+          <AppText style={styles.testBook}>
+            {result.book.sku} · {result.book.title || "без названия"}
+          </AppText>
+          <View style={styles.facts}>
+            <AppText style={styles.fact}>{modelName(result.model)}</AppText>
+            <AppText style={styles.fact}>{(result.ms / 1000).toFixed(1)} с</AppText>
+            <AppText style={styles.fact}>Фото: {result.photos}</AppText>
+            {result.usage?.costRub != null && (
+              <AppText style={[styles.fact, styles.factCost]}>
+                Списано {rub(Number(result.usage.costRub))}
+              </AppText>
+            )}
+            {result.usage?.promptTokens != null && (
+              <AppText style={styles.fact}>
+                Токены: {result.usage.promptTokens} + {result.usage.completionTokens ?? 0}
+              </AppText>
+            )}
+            {result.finishReason && result.finishReason !== "stop" && (
+              <AppText style={[styles.fact, styles.factWarn]}>Обрыв: {result.finishReason}</AppText>
+            )}
+          </View>
+
+          {result.error ? <AppText style={styles.testError}>{result.error}</AppText> : null}
+
+          {r && (
+            <>
+              <View style={styles.tableHead}>
+                <AppText style={[styles.cellLabel, styles.headText]}>Поле</AppText>
+                <AppText style={[styles.cell, styles.headText]}>Эта модель</AppText>
+                <AppText style={[styles.cell, styles.headText]}>Сейчас в базе</AppText>
+              </View>
+              {TEST_FIELDS.map((f) => {
+                const differs = saved !== null && !same(r[f.key], saved[f.key]);
+                return (
+                  <View key={f.key} style={styles.tableRow}>
+                    <AppText style={styles.cellLabel}>{f.label}</AppText>
+                    <AppText style={[styles.cell, differs && styles.cellDiff]}>{show(r[f.key])}</AppText>
+                    <AppText style={[styles.cell, styles.cellSaved]}>
+                      {saved ? show(saved[f.key]) : "—"}
+                    </AppText>
+                  </View>
+                );
+              })}
+
+              <AppText style={styles.blockLabel}>Аннотация</AppText>
+              <AppText style={styles.blockText}>{show(r.annotation)}</AppText>
+              {saved && (
+                <AppText style={[styles.blockText, styles.cellSaved]}>
+                  В базе: {show(saved.annotation)}
+                </AppText>
+              )}
+
+              <AppText style={styles.blockLabel}>
+                Хэштеги ({Array.isArray(r.hashtags) ? r.hashtags.length : 0})
+              </AppText>
+              <AppText style={styles.blockText}>{show(r.hashtags)}</AppText>
+              {saved && (
+                <AppText style={[styles.blockText, styles.cellSaved]}>
+                  В базе: {show(saved.hashtags)}
+                </AppText>
+              )}
+              {!saved && (
+                <AppText style={styles.limitHint}>У книги нет сохранённого распознавания для сравнения.</AppText>
+              )}
+            </>
+          )}
+
+          {result.rawResponse ? (
+            <>
+              <TouchableOpacity onPress={() => setShowRaw((v) => !v)} style={{ marginTop: 10 }}>
+                <AppText style={styles.rawToggle}>
+                  {showRaw ? "Скрыть ответ модели" : "Показать ответ модели как есть"}
+                </AppText>
+              </TouchableOpacity>
+              {showRaw && <AppText style={styles.raw}>{result.rawResponse}</AppText>}
+            </>
+          ) : null}
+        </View>
+      )}
     </View>
   );
 }
@@ -326,6 +518,8 @@ export function AiModelScreen() {
             </View>
           )}
         </View>
+
+        <ModelTestCard models={models} initialModel={overview.primary} />
       </ScrollView>
       <UnsavedBar
         visible={dirty}
@@ -447,6 +641,111 @@ const styles = StyleSheet.create({
     color: "#555",
     marginTop: 8,
     lineHeight: 18,
+  },
+  skuInput: {
+    borderWidth: 1.5,
+    borderColor: "#ccc",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 15,
+    color: "#222",
+    backgroundColor: "#FAFAFA",
+  },
+  runningRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  testResult: {
+    marginTop: 16,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "#ddd",
+    paddingTop: 12,
+  },
+  testBook: {
+    fontSize: 14,
+    fontWeight: "700",
+    color: "#222",
+  },
+  factCost: {
+    backgroundColor: "#E8F5E9",
+    color: "#2E7D32",
+    fontWeight: "600",
+  },
+  factWarn: {
+    backgroundColor: "#FFF3E0",
+    color: "#E65100",
+  },
+  testError: {
+    marginTop: 10,
+    fontSize: 13,
+    color: "#C62828",
+    lineHeight: 18,
+  },
+  tableHead: {
+    flexDirection: "row",
+    marginTop: 12,
+    paddingBottom: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: "#E0E0E0",
+  },
+  headText: {
+    fontSize: 11,
+    color: "#888",
+    fontWeight: "700",
+    textTransform: "uppercase",
+  },
+  tableRow: {
+    flexDirection: "row",
+    paddingVertical: 5,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: "#EEE",
+  },
+  cellLabel: {
+    width: 92,
+    fontSize: 12,
+    color: "#888",
+  },
+  cell: {
+    flex: 1,
+    fontSize: 13,
+    color: "#222",
+    paddingRight: 6,
+  },
+  cellDiff: {
+    color: "#1565C0",
+    fontWeight: "600",
+  },
+  cellSaved: {
+    color: "#888",
+  },
+  blockLabel: {
+    marginTop: 12,
+    fontSize: 12,
+    fontWeight: "700",
+    color: "#888",
+    textTransform: "uppercase",
+  },
+  blockText: {
+    marginTop: 4,
+    fontSize: 13,
+    color: "#333",
+    lineHeight: 18,
+  },
+  rawToggle: {
+    fontSize: 13,
+    color: "#1976D2",
+    fontWeight: "600",
+  },
+  raw: {
+    marginTop: 6,
+    fontSize: 12,
+    color: "#444",
+    fontFamily: Platform.OS === "ios" ? "Menlo" : "monospace",
+    backgroundColor: "#F5F5F5",
+    padding: 8,
+    borderRadius: 6,
   },
   limitBlock: {
     marginTop: 16,

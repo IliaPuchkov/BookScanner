@@ -91,6 +91,13 @@ export class YandexVisionExtractor {
 
 export const DEFAULT_VISION_MODEL = "google/gemini-2.5-flash-lite";
 
+/** Polza's usage of one request (cost in rubles, as charged). */
+export interface VisionUsage {
+  promptTokens?: number;
+  completionTokens?: number;
+  costRub?: number;
+}
+
 export class GeminiVisionExtractor {
   private readonly client: OpenAI;
 
@@ -109,6 +116,16 @@ export class GeminiVisionExtractor {
     prompt: string,
     model: string = DEFAULT_VISION_MODEL,
   ): Promise<IExtractionResult> {
+    return (await this.extractBookDataDetailed(images, prompt, model)).data;
+  }
+
+  /** Same as extractBookData, plus Polza's usage (tokens, `cost_rub`). A JSON parse failure
+   * throws an error carrying `rawResponse` (the model's text). */
+  async extractBookDataDetailed(
+    images: Array<{ url: string }>,
+    prompt: string,
+    model: string = DEFAULT_VISION_MODEL,
+  ): Promise<{ data: IExtractionResult; usage: VisionUsage; finishReason?: string }> {
     const imageContents = images.map(({ url }) => ({
       type: "image_url" as const,
       image_url: { url },
@@ -176,8 +193,18 @@ export class GeminiVisionExtractor {
         "AI returned empty response. Possibly image URL expired or inaccessible.",
       );
     }
+    const usage = response.usage as (typeof response.usage & { cost_rub?: number; cost?: number }) | undefined;
+    const visionUsage: VisionUsage = {
+      promptTokens: usage?.prompt_tokens,
+      completionTokens: usage?.completion_tokens,
+      costRub: usage?.cost_rub ?? usage?.cost,
+    };
     try {
-      return JSON.parse(cleaned) as IExtractionResult;
+      return {
+        data: JSON.parse(cleaned) as IExtractionResult,
+        usage: visionUsage,
+        finishReason: choice?.finish_reason ?? undefined,
+      };
     } catch (err) {
       console.error("[GeminiVisionExtractor] JSON parse failed");
       console.error(
@@ -190,6 +217,7 @@ export class GeminiVisionExtractor {
       );
       console.error("[GeminiVisionExtractor] raw response length:", raw.length);
       console.error("[GeminiVisionExtractor] raw response:\n", raw);
+      if (err && typeof err === "object") Object.assign(err, { rawResponse: raw, usage: visionUsage });
       throw err;
     }
   }

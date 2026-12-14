@@ -6,6 +6,7 @@ import { VisionController } from './vision.controller';
 import { VisionModelsController } from './vision-models.controller';
 import { VisionProcessor } from './vision.processor';
 import { OcrResult } from './entities/ocr-result.entity';
+import { Book } from '../books/entities/book.entity';
 import { BooksModule } from '../books/books.module';
 import { PhotosModule } from '../photos/photos.module';
 import { SettingsModule } from '../settings/settings.module';
@@ -14,7 +15,7 @@ import { VISION_QUEUE } from './vision.constants';
 
 @Module({
   imports: [
-    TypeOrmModule.forFeature([OcrResult]),
+    TypeOrmModule.forFeature([OcrResult, Book]),
     BooksModule,
     PhotosModule,
     SettingsModule,
