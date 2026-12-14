@@ -1,11 +1,13 @@
 import { Injectable, Logger, Inject, HttpException, HttpStatus } from "@nestjs/common";
+import { classifyAiError, retryDelayMs, fallbackReason } from "./ai-retry";
 import {
-  classifyAiError,
-  retryDelayMs,
-  fallbackReason,
-  DEFAULT_FALLBACK_DAILY_LIMIT,
-  DEFAULT_FALLBACK_MODEL,
-} from "./ai-retry";
+  STANDARD_VISION_MODELS,
+  VISION_FALLBACK_LIMIT_SETTING,
+  VISION_FALLBACK_MODEL_SETTING,
+  VISION_MODEL_SETTING,
+  VISION_MODELS,
+  isKnownVisionModel,
+} from "./vision-models";
 import { InjectQueue } from "@nestjs/bullmq";
 import { Queue } from "bullmq";
 import { VISION_QUEUE, VISION_JOBS } from "./vision.constants";
@@ -22,11 +24,7 @@ import {
   IStorageProvider,
   STORAGE_PROVIDER,
 } from "../photos/storage/storage.interface";
-import {
-  GeminiVisionExtractor,
-  DEFAULT_VISION_MODEL,
-  isPlausibleWeight,
-} from "@bookscanner/ocr-processor";
+import { GeminiVisionExtractor, isPlausibleWeight } from "@bookscanner/ocr-processor";
 import {
   PaperType,
   CoverType,
@@ -151,7 +149,7 @@ export class VisionService {
     try {
       ocrResult = await this.ocrResultRepository.save(ocrResult);
 
-      const { extractor, imageUrls, availablePhotos, prompt, fallback } =
+      const { extractor, imageUrls, availablePhotos, prompt, models } =
         await this.prepareExtractor(bookId, photos);
 
       const { result, extractedData } = await this.runAiWithRetry(
@@ -160,7 +158,7 @@ export class VisionService {
         imageUrls,
         prompt,
         this.JOB_AI_BUDGET,
-        fallback,
+        models,
       );
 
       // 1a: the AI's answer, normalized; 1b: price formula + card defaults (marked as such)
@@ -215,7 +213,7 @@ export class VisionService {
     try {
       ocrResult = await this.ocrResultRepository.save(ocrResult);
 
-      const { extractor, imageUrls, availablePhotos, prompt, fallback } =
+      const { extractor, imageUrls, availablePhotos, prompt, models } =
         await this.prepareExtractor(bookId, photos);
 
       const { result, extractedData } = await this.runAiWithRetry(
@@ -224,7 +222,7 @@ export class VisionService {
         imageUrls,
         prompt,
         this.PREVIEW_AI_BUDGET,
-        fallback,
+        models,
       );
 
       const calculatedPrice = await this.calculatePrice(extractedData.price ?? undefined);
@@ -266,16 +264,7 @@ export class VisionService {
       this.getDefaultPrompt(),
     );
 
-    // Used when the primary model fails (see fallbackReason); "" turns it off
-    const fallbackModel = (
-      await this.settingsService.getValue<string>("vision_ai_fallback_model", DEFAULT_FALLBACK_MODEL)
-    )?.trim();
-    const fallbackDailyLimit = Number(
-      await this.settingsService.getValue<string | number>(
-        "vision_ai_fallback_daily_limit",
-        DEFAULT_FALLBACK_DAILY_LIMIT,
-      ),
-    );
+    const models = await this.getModelSettings();
 
     const extractor = new GeminiVisionExtractor(apiKey);
     const availablePhotos = photos
@@ -301,11 +290,78 @@ export class VisionService {
       imageUrls,
       availablePhotos,
       prompt,
-      fallback: {
-        model: fallbackModel,
-        dailyLimit: Number.isFinite(fallbackDailyLimit) ? fallbackDailyLimit : DEFAULT_FALLBACK_DAILY_LIMIT,
-      },
+      models,
     };
+  }
+
+  // ─── Model choice (Настройки → «Модель ИИ») ───────────────────────────────
+
+  /** Primary model, fallback (used when the primary fails, see fallbackReason; "" = off) and the
+   * daily cap of fallback answers. */
+  async getModelSettings(): Promise<{ primary: string; fallback: string; fallbackDailyLimit: number }> {
+    const primary =
+      (
+        await this.settingsService.getValue<string>(VISION_MODEL_SETTING, STANDARD_VISION_MODELS.primary)
+      )?.trim() || STANDARD_VISION_MODELS.primary;
+    const fallback = (
+      await this.settingsService.getValue<string>(
+        VISION_FALLBACK_MODEL_SETTING,
+        STANDARD_VISION_MODELS.fallback,
+      )
+    )?.trim() ?? "";
+    const limit = Number(
+      await this.settingsService.getValue<string | number>(
+        VISION_FALLBACK_LIMIT_SETTING,
+        STANDARD_VISION_MODELS.fallbackDailyLimit,
+      ),
+    );
+    return {
+      primary,
+      fallback,
+      fallbackDailyLimit: Number.isFinite(limit) ? limit : STANDARD_VISION_MODELS.fallbackDailyLimit,
+    };
+  }
+
+  async getModelsOverview() {
+    return {
+      ...(await this.getModelSettings()),
+      fallbackUsedToday: await this.fallbackUsedToday(),
+      models: VISION_MODELS,
+      standard: STANDARD_VISION_MODELS,
+    };
+  }
+
+  async saveModelSettings(dto: { primary: string; fallback: string; fallbackDailyLimit: number }) {
+    const primary = dto.primary.trim();
+    const fallback = dto.fallback.trim();
+    if (!isKnownVisionModel(primary)) {
+      throw new HttpException("Неизвестная основная модель", HttpStatus.BAD_REQUEST);
+    }
+    if (fallback && !isKnownVisionModel(fallback)) {
+      throw new HttpException("Неизвестная запасная модель", HttpStatus.BAD_REQUEST);
+    }
+    if (fallback === primary) {
+      throw new HttpException("Запасная модель должна отличаться от основной", HttpStatus.BAD_REQUEST);
+    }
+    await this.settingsService.upsert({
+      key: VISION_MODEL_SETTING,
+      value: primary,
+      description: "Модель ИИ для распознавания книг (Polza.AI)",
+      valueType: "string",
+    });
+    await this.settingsService.upsert({
+      key: VISION_FALLBACK_MODEL_SETTING,
+      value: fallback,
+      description: "Запасная модель ИИ, если основная не справилась (пусто — нет)",
+      valueType: "string",
+    });
+    await this.settingsService.upsert({
+      key: VISION_FALLBACK_LIMIT_SETTING,
+      value: String(dto.fallbackDailyLimit),
+      description: "Сколько ответов запасной модели в сутки (0 — не использовать)",
+      valueType: "number",
+    });
+    return this.getModelsOverview();
   }
 
   /**
@@ -337,11 +393,12 @@ export class VisionService {
     imageUrls: string[],
     prompt: string,
     budget: { maxAttempts: number; deadlineMs: number; overloadFallback: boolean },
-    fallback: { model?: string; dailyLimit: number },
+    models: { primary: string; fallback: string; fallbackDailyLimit: number },
   ): Promise<{ result: IExtractionResult; extractedData: IExtractionResult }> {
-    const fallbackModel = fallback.model;
+    const primaryModel = models.primary;
+    const fallbackModel = models.fallback;
     let result: IExtractionResult | undefined;
-    let model = DEFAULT_VISION_MODEL;
+    let model = primaryModel;
     let primaryFailures = 0;
     const startedAt = Date.now();
     const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -363,7 +420,7 @@ export class VisionService {
           `isbn=${JSON.stringify(result.isbn)}, ` +
           `price=${result.price}`,
         );
-        if (model !== DEFAULT_VISION_MODEL) await this.countFallbackUse(bookId);
+        if (model !== primaryModel) await this.countFallbackUse(bookId);
         if (result.title || result.author || result.isbn) {
           this.logger.log(`[${bookId}] AI returned key fields on attempt ${attempt}`);
           break;
@@ -384,16 +441,16 @@ export class VisionService {
       } catch (err) {
         const msg = err instanceof Error ? err.message : String(err);
         const info = classifyAiError(err);
-        if (model === DEFAULT_VISION_MODEL && info.retryable) primaryFailures++;
+        if (model === primaryModel && info.retryable) primaryFailures++;
         const reason =
-          fallbackModel && fallbackModel !== model && model === DEFAULT_VISION_MODEL
+          fallbackModel && fallbackModel !== model && model === primaryModel
             ? fallbackReason(info, primaryFailures)
             : null;
         let switchModel =
           reason === "book" || (reason === "overload" && budget.overloadFallback);
-        if (switchModel && !(await this.fallbackAllowedToday(fallback.dailyLimit))) {
+        if (switchModel && !(await this.fallbackAllowedToday(models.fallbackDailyLimit))) {
           this.logger.warn(
-            `[${bookId}] fallback ${fallbackModel} skipped: daily limit ${fallback.dailyLimit} reached`,
+            `[${bookId}] fallback ${fallbackModel} skipped: daily limit ${models.fallbackDailyLimit} reached`,
           );
           switchModel = false;
         }
@@ -416,7 +473,7 @@ export class VisionService {
             info.status === 429 ? HttpStatus.TOO_MANY_REQUESTS : HttpStatus.SERVICE_UNAVAILABLE,
           );
         }
-        if (switchModel) model = fallbackModel!;
+        if (switchModel) model = fallbackModel;
         await sleep(pause);
       }
     }
@@ -443,13 +500,18 @@ export class VisionService {
    * than none); limit ≤ 0 = no fallback at all. */
   private async fallbackAllowedToday(limit: number): Promise<boolean> {
     if (limit <= 0) return false;
+    const used = await this.fallbackUsedToday();
+    return used === null || used < limit;
+  }
+
+  /** Fallback answers today; null when Redis can't be read. */
+  private async fallbackUsedToday(): Promise<number | null> {
     try {
       const redis = await this.extractionQueue.client;
-      const used = Number(await redis.get(this.fallbackCounterKey())) || 0;
-      return used < limit;
+      return Number(await redis.get(this.fallbackCounterKey())) || 0;
     } catch (e) {
       this.logger.warn(`fallback counter read failed: ${(e as Error)?.message}`);
-      return true;
+      return null;
     }
   }
 

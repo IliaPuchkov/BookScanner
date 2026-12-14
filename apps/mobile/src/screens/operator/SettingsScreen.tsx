@@ -85,6 +85,12 @@ export function SettingsScreen() {
         />
 
         <NavCard
+          title="Модель ИИ для распознавания"
+          desc="Основная и запасная модель: цена за книгу, скорость, качество. Лимит запасной модели в сутки."
+          onPress={() => navigation.navigate("AiModel")}
+        />
+
+        <NavCard
           title="Формула расчёта цены"
           desc="Параметры, по которым считается итоговая цена на основе цены от ИИ."
           onPress={() => navigation.navigate("PriceFormula")}

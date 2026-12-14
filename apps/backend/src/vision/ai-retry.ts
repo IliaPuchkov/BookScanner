@@ -96,9 +96,10 @@ export function classifyAiError(err: unknown): AiErrorInfo {
   return { status, retryable: false, userMessage: `Ошибка запроса к ИИ (${status})` };
 }
 
-/** Default for the `vision_ai_fallback_model` setting (empty = no fallback): another host
- * (DeepInfra) than the primary Gemini Flash Lite (Google AI Studio "flex" tier). */
-export const DEFAULT_FALLBACK_MODEL = 'qwen/qwen3-vl-235b-a22b-instruct';
+/** Default for the `vision_ai_fallback_model` setting (empty = no fallback): another provider
+ * (OpenAI) than the primary Gemini Flash Lite (Google AI Studio "flex" tier). Qwen 3 VL was tried
+ * first and dropped: 53 s per answer. */
+export const DEFAULT_FALLBACK_MODEL = 'openai/gpt-6-luna';
 
 /** Failures of the primary model in a row after which the rest of the call uses the fallback. */
 export const FALLBACK_AFTER_FAILURES = 2;

@@ -27,6 +27,7 @@ import { HashtagRulesScreen } from "../screens/admin/HashtagRulesScreen";
 import { ExportScreen } from "../screens/admin/ExportScreen";
 import { PriceFormulaScreen } from "../screens/admin/PriceFormulaScreen";
 import { AiPromptScreen } from "../screens/admin/AiPromptScreen";
+import { AiModelScreen } from "../screens/admin/AiModelScreen";
 import { MaintenanceScreen } from "../screens/admin/MaintenanceScreen";
 import { OzonContentScreen } from "../screens/admin/OzonContentScreen";
 import { CardDefaultsScreen } from "../screens/admin/CardDefaultsScreen";
@@ -270,6 +271,11 @@ function SettingsStackScreen() {
         name="AiPrompt"
         component={AiPromptScreen}
         options={{ title: "AI-промпт" }}
+      />
+      <SettingsStack.Screen
+        name="AiModel"
+        component={AiModelScreen}
+        options={{ title: "Модель ИИ" }}
       />
       <SettingsStack.Screen
         name="Maintenance"

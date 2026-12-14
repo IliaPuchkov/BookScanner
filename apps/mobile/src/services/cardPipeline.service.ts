@@ -265,3 +265,40 @@ export function withCategory(raw: OzonPayloadConfig): OzonPayloadConfig {
   const { categories: _old, ...rest } = c;
   return { ...rest, category: { default: value(fallback), ...(conditions.length ? { conditions } : {}) } };
 }
+
+/** A recognition model the admin can pick (server `vision/vision-models.ts`). */
+export interface VisionModelInfo {
+  id: string;
+  name: string;
+  provider: string;
+  costPerBookRub: number;
+  speed: string;
+  quality: string;
+  description: string;
+}
+
+export interface VisionModelSettings {
+  primary: string;
+  /** "" = no fallback */
+  fallback: string;
+  fallbackDailyLimit: number;
+}
+
+export interface VisionModelsOverview extends VisionModelSettings {
+  /** null when the server couldn't read the counter */
+  fallbackUsedToday: number | null;
+  models: VisionModelInfo[];
+  standard: VisionModelSettings;
+}
+
+export const visionModelsService = {
+  async get(): Promise<VisionModelsOverview> {
+    const { data } = await api.get<VisionModelsOverview>('/admin/settings/vision-models');
+    return data;
+  },
+
+  async save(settings: VisionModelSettings): Promise<VisionModelsOverview> {
+    const { data } = await api.put<VisionModelsOverview>('/admin/settings/vision-models', settings);
+    return data;
+  },
+};

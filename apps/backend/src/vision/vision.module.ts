@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { BullModule } from '@nestjs/bullmq';
 import { VisionService } from './vision.service';
 import { VisionController } from './vision.controller';
+import { VisionModelsController } from './vision-models.controller';
 import { VisionProcessor } from './vision.processor';
 import { OcrResult } from './entities/ocr-result.entity';
 import { BooksModule } from '../books/books.module';
@@ -20,7 +21,7 @@ import { VISION_QUEUE } from './vision.constants';
     CardModule,
     BullModule.registerQueue({ name: VISION_QUEUE }),
   ],
-  controllers: [VisionController],
+  controllers: [VisionController, VisionModelsController],
   providers: [VisionService, VisionProcessor],
   exports: [VisionService],
 })
