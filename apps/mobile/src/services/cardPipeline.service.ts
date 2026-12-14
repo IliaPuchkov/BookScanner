@@ -314,6 +314,14 @@ export const visionModelsService = {
     return data;
   },
 
+  /** A random book with photos and a completed recognition */
+  async randomBook(): Promise<{ sku: string; title: string | null }> {
+    const { data } = await api.get<{ sku: string; title: string | null }>(
+      '/admin/settings/vision-models/random-book',
+    );
+    return data;
+  },
+
   /** The server waits up to 120 s for the model */
   async test(sku: string, model: string): Promise<VisionModelTestResult> {
     const { data } = await api.post<VisionModelTestResult>(

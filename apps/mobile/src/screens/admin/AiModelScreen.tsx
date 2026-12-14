@@ -206,6 +206,22 @@ function ModelTestCard({ models, initialModel }: { models: VisionModelInfo[]; in
   const [running, setRunning] = useState(false);
   const [result, setResult] = useState<VisionModelTestResult | null>(null);
   const [showRaw, setShowRaw] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [pickedTitle, setPickedTitle] = useState<string | null>(null);
+
+  const pickRandom = async () => {
+    setPicking(true);
+    try {
+      const book = await visionModelsService.randomBook();
+      setSku(book.sku);
+      setPickedTitle(book.title || "без названия");
+      setResult(null);
+    } catch (e) {
+      Alert.alert("Ошибка", serverMessage(e, "Не удалось выбрать книгу"));
+    } finally {
+      setPicking(false);
+    }
+  };
 
   const run = async () => {
     const value = sku.trim();
@@ -243,16 +259,37 @@ function ModelTestCard({ models, initialModel }: { models: VisionModelInfo[]; in
       </AppText>
 
       <AppText style={styles.limitLabel}>Артикул книги</AppText>
-      <TextInput
-        style={styles.skuInput}
-        value={sku}
-        onChangeText={setSku}
-        placeholder="619_KNLU0W"
-        placeholderTextColor="#aaa"
-        autoCapitalize="characters"
-        autoCorrect={false}
-        editable={!running}
-      />
+      <View style={styles.skuRow}>
+        <TextInput
+          style={[styles.skuInput, { flex: 1 }]}
+          value={sku}
+          onChangeText={(v) => {
+            setSku(v);
+            setPickedTitle(null);
+          }}
+          placeholder="619_KNLU0W"
+          placeholderTextColor="#aaa"
+          autoCapitalize="characters"
+          autoCorrect={false}
+          editable={!running}
+        />
+        <TouchableOpacity
+          style={[styles.randomBtn, (running || picking) && s.saveBtnDisabled]}
+          onPress={pickRandom}
+          disabled={running || picking}
+          activeOpacity={0.8}
+        >
+          {picking ? (
+            <ActivityIndicator size="small" color="#1976D2" />
+          ) : (
+            <>
+              <Ionicons name="shuffle" size={18} color="#1976D2" />
+              <AppText style={styles.randomText}>Случайная</AppText>
+            </>
+          )}
+        </TouchableOpacity>
+      </View>
+      {pickedTitle ? <AppText style={styles.limitHint}>{pickedTitle}</AppText> : null}
 
       <AppText style={[styles.limitLabel, { marginTop: 12 }]}>Модель</AppText>
       <ModelSelect models={models} value={model} onChange={setModel} disabled={running} />
@@ -651,6 +688,28 @@ const styles = StyleSheet.create({
     fontSize: 15,
     color: "#222",
     backgroundColor: "#FAFAFA",
+  },
+  skuRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  randomBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    borderWidth: 1.5,
+    borderColor: "#1976D2",
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 10,
+    minWidth: 112,
+    justifyContent: "center",
+  },
+  randomText: {
+    fontSize: 14,
+    color: "#1976D2",
+    fontWeight: "600",
   },
   runningRow: {
     flexDirection: "row",

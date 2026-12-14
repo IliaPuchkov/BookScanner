@@ -366,6 +366,21 @@ export class VisionService {
     return this.getModelsOverview();
   }
 
+  /** A random book for «Проверить на книге»: has photos and a completed recognition to compare with. */
+  async randomTestBook(): Promise<{ sku: string; title: string | null }> {
+    const rows: Array<{ sku: string; title: string | null }> = await this.bookRepository.query(
+      `SELECT b.sku, b.title
+         FROM books b
+         JOIN ocr_results o ON o.book_id = b.id AND o.status = 'completed'
+        WHERE b.sku IS NOT NULL
+          AND EXISTS (SELECT 1 FROM book_photos p WHERE p.book_id = b.id)
+        ORDER BY random()
+        LIMIT 1`,
+    );
+    if (!rows.length) throw new HttpException("Нет книг с фото и распознаванием", HttpStatus.NOT_FOUND);
+    return rows[0];
+  }
+
   /**
    * Settings → «Модель ИИ» → «Проверить на книге»: one request of the book's photos to the chosen
    * model, without retries or fallback. Nothing is written — not the card, not ocr_results, not

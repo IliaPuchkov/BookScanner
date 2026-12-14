@@ -27,6 +27,12 @@ export class VisionModelsController {
     return this.visionService.saveModelSettings(dto);
   }
 
+  @Get('random-book')
+  @ApiOperation({ summary: 'Случайная книга с фото и распознаванием — для проверки модели' })
+  randomBook() {
+    return this.visionService.randomTestBook();
+  }
+
   @Post('test')
   @HttpCode(200)
   @ApiOperation({ summary: 'Прогнать книгу (по артикулу) через модель: ответ, время, цена. Ничего не сохраняет' })
