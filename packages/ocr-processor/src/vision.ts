@@ -133,7 +133,9 @@ export class GeminiVisionExtractor {
 
     const requestBody: ChatCompletionCreateParamsNonStreaming = {
       model,
-      max_tokens: 1500,
+      // Room for a model that reasons anyway: on 2026-12-14 gpt-6-luna spent all 1500 on
+      // reasoning and returned an empty answer. A cap, not a charge — Gemini answers in ~600.
+      max_tokens: 3000,
       response_format: { type: "json_object" as const },
       messages: [
         {
@@ -141,11 +143,12 @@ export class GeminiVisionExtractor {
           content: [{ type: "text", text: prompt }, ...imageContents],
         },
       ],
-      // OpenAI models on Polza (gpt-5+/gpt-6) reason by default ("medium"): thinking would eat
-      // max_tokens and slow the answer down; reading a book's photos needs none.
-      ...(model.startsWith("openai/")
-        ? { reasoning_effort: "none" as ChatCompletionCreateParamsNonStreaming["reasoning_effort"] }
-        : {}),
+      // Many models reason by default (gpt-6-luna, qwen3.6-plus…): thinking eats max_tokens, time
+      // and money; reading a book's photos needs none. Polza honours only `reasoning: { effort }`
+      // — `reasoning_effort: "none"` is ignored. Tested 2026-12-14: luna 1500 reasoning tokens and
+      // no answer vs 470 tokens, 20 s, 0.34 ₽; qwen3.6-plus with reasoning 7359 tokens, 161 s,
+      // 1.92 ₽. Gemini Flash Lite doesn't reason, so its request stays as it was.
+      ...(model.startsWith("google/") ? {} : { reasoning: { effort: "none" } }),
     };
 
     const response = await this.client.chat.completions

@@ -47,7 +47,7 @@ export const VISION_MODELS: VisionModelInfo[] = [
     name: 'GPT-6 Luna',
     provider: 'OpenAI',
     costPerBookRub: 0.52,
-    speed: '12–14 с',
+    speed: '12–20 с',
     quality: 'Хорошее, полнее имена авторов',
     description:
       'Примерно в 10 раз дороже Gemini. Распознаёт книги, на которых Gemini обрывает ответ, ' +
@@ -109,10 +109,13 @@ export const VISION_MODELS: VisionModelInfo[] = [
     id: 'qwen/qwen3.6-plus',
     name: 'Qwen 3.6 Plus',
     provider: 'Alibaba',
-    costPerBookRub: 0.34,
+    costPerBookRub: 0.5,
+    quality: 'Хорошее (1 книга)',
     description:
-      'Крупная модель Alibaba: качество ближе к GPT-6 Luna, но у другого провайдера. ' +
-      'Цена — оценка по каталогу Polza, реальная может быть выше. Проверьте на книгах.',
+      'Крупная модель Alibaba, другой провайдер, чем Google и OpenAI. На пробной книге ' +
+      '(учебник «Обществознание. 10 класс») верно прочитала ISBN, авторов, год, страницы, тираж, ' +
+      'бумагу, аннотация по делу. Но тогда она «размышляла»: 161 с и 1,92 ₽. Теперь размышления ' +
+      'отключены — ожидается ≈ 0,5 ₽ и намного быстрее, проверьте.',
   },
 ];
 

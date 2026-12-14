@@ -12,6 +12,7 @@ import {
   Platform,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
+import { useNavigation } from "@react-navigation/native";
 import { AppText } from "../../components/AppText";
 import { UnsavedBar } from "../../components/UnsavedBar";
 import { useUnsavedChangesGuard } from "../../hooks/useUnsavedChanges";
@@ -207,6 +208,7 @@ function ModelTestCard({ models, initialModel }: { models: VisionModelInfo[]; in
   const [result, setResult] = useState<VisionModelTestResult | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const [picking, setPicking] = useState(false);
+  const navigation = useNavigation<any>();
   const [pickedTitle, setPickedTitle] = useState<string | null>(null);
 
   const pickRandom = async () => {
@@ -312,9 +314,24 @@ function ModelTestCard({ models, initialModel }: { models: VisionModelInfo[]; in
 
       {result && (
         <View style={styles.testResult}>
-          <AppText style={styles.testBook}>
-            {result.book.sku} · {result.book.title || "без названия"}
-          </AppText>
+          <TouchableOpacity
+            style={styles.bookLink}
+            activeOpacity={0.7}
+            onPress={() =>
+              navigation.navigate("MainTab", {
+                screen: "ProductDetail",
+                params: { bookId: result.book.id },
+              })
+            }
+          >
+            <View style={{ flex: 1 }}>
+              <AppText style={styles.testBook}>
+                {result.book.sku} · {result.book.title || "без названия"}
+              </AppText>
+              <AppText style={styles.bookLinkText}>Открыть карточку товара</AppText>
+            </View>
+            <Ionicons name="chevron-forward" size={18} color="#1976D2" />
+          </TouchableOpacity>
           <View style={styles.facts}>
             <AppText style={styles.fact}>{modelName(result.model)}</AppText>
             <AppText style={styles.fact}>{(result.ms / 1000).toFixed(1)} с</AppText>
@@ -721,6 +738,17 @@ const styles = StyleSheet.create({
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: "#ddd",
     paddingTop: 12,
+  },
+  bookLink: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  bookLinkText: {
+    fontSize: 13,
+    color: "#1976D2",
+    fontWeight: "600",
+    marginTop: 2,
   },
   testBook: {
     fontSize: 14,
