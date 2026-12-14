@@ -11,6 +11,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from "react-native";
+import { Ionicons } from "@expo/vector-icons";
 import { AppText } from "../../components/AppText";
 import { UnsavedBar } from "../../components/UnsavedBar";
 import { useUnsavedChangesGuard } from "../../hooks/useUnsavedChanges";
@@ -33,49 +34,135 @@ function serverMessage(e: any, fallback: string): string {
   return typeof msg === "string" ? msg : fallback;
 }
 
-function ModelOption({
-  model,
-  selected,
-  disabled,
-  note,
-  onPress,
-}: {
-  model: VisionModelInfo;
-  selected: boolean;
-  disabled?: boolean;
-  note?: string;
-  onPress: () => void;
-}) {
+const NO_MODEL = "";
+
+function ModelInfo({ model }: { model: VisionModelInfo }) {
   return (
-    <TouchableOpacity
-      style={[styles.option, selected && styles.optionSelected, disabled && styles.optionDisabled]}
-      onPress={onPress}
-      disabled={disabled}
-      activeOpacity={0.8}
-    >
-      <View style={styles.optionHeader}>
-        <View style={[styles.radio, selected && styles.radioSelected]}>
-          {selected && <View style={styles.radioDot} />}
-        </View>
-        <View style={{ flex: 1 }}>
-          <AppText style={styles.optionName}>{model.name}</AppText>
-          <AppText style={styles.optionProvider}>
-            {model.provider} · {model.id}
-          </AppText>
-        </View>
-        <View style={styles.price}>
-          <AppText style={styles.priceValue}>≈ {rub(model.costPerBookRub)}</AppText>
-          <AppText style={styles.priceUnit}>за книгу</AppText>
-        </View>
-      </View>
+    <View style={styles.info}>
+      <AppText style={styles.infoId}>
+        {model.provider} · {model.id}
+      </AppText>
       <View style={styles.facts}>
+        <AppText style={styles.fact}>≈ {rub(model.costPerBookRub)} за книгу</AppText>
         <AppText style={styles.fact}>1000 книг ≈ {rub(model.costPerBookRub * 1000)}</AppText>
         <AppText style={styles.fact}>Ответ: {model.speed}</AppText>
         <AppText style={styles.fact}>Качество: {model.quality}</AppText>
       </View>
-      <AppText style={styles.optionDesc}>{model.description}</AppText>
-      {note ? <AppText style={styles.optionNote}>{note}</AppText> : null}
+      <AppText style={styles.infoDesc}>{model.description}</AppText>
+    </View>
+  );
+}
+
+function InfoButton({ active, onPress }: { active: boolean; onPress: () => void }) {
+  return (
+    <TouchableOpacity onPress={onPress} hitSlop={10} style={styles.infoBtn} activeOpacity={0.7}>
+      <Ionicons
+        name={active ? "information-circle" : "information-circle-outline"}
+        size={24}
+        color="#1976D2"
+      />
     </TouchableOpacity>
+  );
+}
+
+/** Drop-down of the models; ⓘ shows the details of the chosen one (and of each option in the list). */
+function ModelSelect({
+  models,
+  value,
+  onChange,
+  disabledId,
+  noneLabel,
+  disabled,
+}: {
+  models: VisionModelInfo[];
+  value: string;
+  onChange: (id: string) => void;
+  /** shown but not selectable (the primary model in the fallback list) */
+  disabledId?: string;
+  /** adds an option "no model" (value "") */
+  noneLabel?: string;
+  disabled?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [infoFor, setInfoFor] = useState<string | null>(null);
+  const selected = models.find((m) => m.id === value);
+  const label =
+    value === NO_MODEL ? noneLabel ?? "—" : selected ? selected.name : `Не из списка: ${value}`;
+
+  return (
+    <View>
+      <View style={styles.selectRow}>
+        <TouchableOpacity
+          style={[styles.select, open && styles.selectOpen]}
+          onPress={() => setOpen((o) => !o)}
+          disabled={disabled}
+          activeOpacity={0.8}
+        >
+          <AppText style={styles.selectText} numberOfLines={1}>
+            {label}
+          </AppText>
+          {selected && <AppText style={styles.selectPrice}>≈ {rub(selected.costPerBookRub)}/книга</AppText>}
+          <Ionicons name={open ? "chevron-up" : "chevron-down"} size={18} color="#666" />
+        </TouchableOpacity>
+        {selected && !open && (
+          <InfoButton
+            active={infoFor === selected.id}
+            onPress={() => setInfoFor((id) => (id === selected.id ? null : selected.id))}
+          />
+        )}
+      </View>
+
+      {open && (
+        <View style={styles.list}>
+          {noneLabel !== undefined && (
+            <TouchableOpacity
+              style={[styles.item, value === NO_MODEL && styles.itemSelected]}
+              onPress={() => {
+                onChange(NO_MODEL);
+                setOpen(false);
+              }}
+              activeOpacity={0.7}
+            >
+              <AppText style={styles.itemName}>{noneLabel}</AppText>
+            </TouchableOpacity>
+          )}
+          {models.map((m) => {
+            const off = m.id === disabledId;
+            return (
+              <View key={m.id} style={[styles.itemWrap, m.id === value && styles.itemSelected]}>
+                <View style={styles.itemRow}>
+                  <TouchableOpacity
+                    style={[styles.item, styles.itemMain, off && styles.itemDisabled]}
+                    disabled={off}
+                    onPress={() => {
+                      onChange(m.id);
+                      setOpen(false);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <AppText style={styles.itemName}>{m.name}</AppText>
+                    <AppText style={styles.itemSub}>
+                      {off ? "Выбрана основной" : `≈ ${rub(m.costPerBookRub)} за книгу · ${m.speed}`}
+                    </AppText>
+                  </TouchableOpacity>
+                  <InfoButton
+                    active={infoFor === m.id}
+                    onPress={() => setInfoFor((id) => (id === m.id ? null : m.id))}
+                  />
+                </View>
+                {infoFor === m.id && (
+                  <View style={styles.infoInList}>
+                    <ModelInfo model={m} />
+                  </View>
+                )}
+              </View>
+            );
+          })}
+        </View>
+      )}
+
+      {!open && selected && infoFor === selected.id && <ModelInfo model={selected} />}
+    </View>
   );
 }
 
@@ -155,7 +242,6 @@ export function AiModelScreen() {
   }
 
   const models = overview.models;
-  const known = (id: string) => models.some((m) => m.id === id);
   const fallbackModel = models.find((m) => m.id === draft.fallback);
 
   const pickPrimary = (id: string) =>
@@ -187,22 +273,15 @@ export function AiModelScreen() {
         <View style={s.card}>
           <AppText style={s.sectionTitle}>Основная модель</AppText>
           <AppText style={s.sectionDesc}>
-            Распознаёт все книги. Цена — по замерам на реальных книгах в кабинете Polza.AI,
-            примерная: зависит от числа и размера фото.
+            Распознаёт все книги. ⓘ — цена за книгу, скорость и описание модели;
+            цена примерная, по замерам в кабинете Polza.AI.
           </AppText>
-          {!known(draft.primary) && (
-            <AppText style={styles.unknown}>Сейчас выбрана модель не из списка: {draft.primary}</AppText>
-          )}
-          <View style={styles.options}>
-            {models.map((m) => (
-              <ModelOption
-                key={m.id}
-                model={m}
-                selected={draft.primary === m.id}
-                onPress={() => pickPrimary(m.id)}
-              />
-            ))}
-          </View>
+          <ModelSelect
+            models={models}
+            value={draft.primary}
+            onChange={pickPrimary}
+            disabled={saving}
+          />
         </View>
 
         <View style={s.card}>
@@ -212,38 +291,14 @@ export function AiModelScreen() {
             отклоняет фото, — всегда; при перегрузке или сбое основной — только когда вы ждёте
             распознавания в карточке. Книги в очереди при сбое повторяются через 1, 2, 4, 8 мин.
           </AppText>
-          {draft.fallback !== "" && !known(draft.fallback) && (
-            <AppText style={styles.unknown}>Сейчас выбрана модель не из списка: {draft.fallback}</AppText>
-          )}
-          <View style={styles.options}>
-            <TouchableOpacity
-              style={[styles.option, draft.fallback === "" && styles.optionSelected]}
-              onPress={() => setDraft((d) => (d ? { ...d, fallback: "" } : d))}
-              activeOpacity={0.8}
-            >
-              <View style={styles.optionHeader}>
-                <View style={[styles.radio, draft.fallback === "" && styles.radioSelected]}>
-                  {draft.fallback === "" && <View style={styles.radioDot} />}
-                </View>
-                <View style={{ flex: 1 }}>
-                  <AppText style={styles.optionName}>Без запасной модели</AppText>
-                  <AppText style={styles.optionDesc}>
-                    Если основная не справилась — ошибка, книгу можно распознать позже.
-                  </AppText>
-                </View>
-              </View>
-            </TouchableOpacity>
-            {models.map((m) => (
-              <ModelOption
-                key={m.id}
-                model={m}
-                selected={draft.fallback === m.id}
-                disabled={draft.primary === m.id}
-                note={draft.primary === m.id ? "Выбрана основной" : undefined}
-                onPress={() => setDraft((d) => (d ? { ...d, fallback: m.id } : d))}
-              />
-            ))}
-          </View>
+          <ModelSelect
+            models={models}
+            value={draft.fallback}
+            onChange={(id) => setDraft((d) => (d ? { ...d, fallback: id } : d))}
+            disabledId={draft.primary}
+            noneLabel="Без запасной модели"
+            disabled={saving}
+          />
 
           {draft.fallback !== "" && (
             <View style={styles.limitBlock}>
@@ -283,97 +338,115 @@ export function AiModelScreen() {
 }
 
 const styles = StyleSheet.create({
-  options: {
-    gap: 10,
-  },
-  option: {
-    borderWidth: 1.5,
-    borderColor: "#E0E0E0",
-    borderRadius: 12,
-    padding: 12,
-    backgroundColor: "#fff",
-  },
-  optionSelected: {
-    borderColor: "#1976D2",
-    backgroundColor: "#F3F8FE",
-  },
-  optionDisabled: {
-    opacity: 0.45,
-  },
-  optionHeader: {
+  selectRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 10,
+    gap: 8,
   },
-  radio: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 2,
-    borderColor: "#bbb",
+  select: {
+    flex: 1,
+    flexDirection: "row",
     alignItems: "center",
-    justifyContent: "center",
+    gap: 8,
+    borderWidth: 1.5,
+    borderColor: "#ccc",
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+    backgroundColor: "#FAFAFA",
   },
-  radioSelected: {
+  selectOpen: {
     borderColor: "#1976D2",
   },
-  radioDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: "#1976D2",
-  },
-  optionName: {
+  selectText: {
+    flex: 1,
     fontSize: 15,
-    fontWeight: "700",
+    fontWeight: "600",
     color: "#222",
   },
-  optionProvider: {
+  selectPrice: {
+    fontSize: 13,
+    color: "#2E7D32",
+    fontWeight: "600",
+  },
+  infoBtn: {
+    padding: 2,
+  },
+  list: {
+    marginTop: 6,
+    borderWidth: 1,
+    borderColor: "#E0E0E0",
+    borderRadius: 10,
+    overflow: "hidden",
+    backgroundColor: "#fff",
+  },
+  itemWrap: {
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: "#E0E0E0",
+  },
+  itemRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingRight: 10,
+  },
+  item: {
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  itemMain: {
+    flex: 1,
+  },
+  itemSelected: {
+    backgroundColor: "#F3F8FE",
+  },
+  itemDisabled: {
+    opacity: 0.45,
+  },
+  itemName: {
+    fontSize: 15,
+    color: "#222",
+    fontWeight: "600",
+  },
+  itemSub: {
     fontSize: 12,
     color: "#888",
+    marginTop: 2,
   },
-  price: {
-    alignItems: "flex-end",
+  info: {
+    marginTop: 8,
+    marginHorizontal: 0,
+    padding: 12,
+    borderRadius: 10,
+    backgroundColor: "#F5F8FC",
   },
-  priceValue: {
-    fontSize: 15,
-    fontWeight: "700",
-    color: "#2E7D32",
+  infoInList: {
+    marginHorizontal: 10,
+    marginTop: -4,
+    marginBottom: 10,
   },
-  priceUnit: {
-    fontSize: 11,
+  infoId: {
+    fontSize: 12,
     color: "#888",
   },
   facts: {
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 6,
-    marginTop: 10,
+    marginTop: 8,
   },
   fact: {
     fontSize: 12,
     color: "#555",
-    backgroundColor: "#F0F0F0",
+    backgroundColor: "#E9EEF4",
     borderRadius: 6,
     paddingHorizontal: 8,
     paddingVertical: 3,
   },
-  optionDesc: {
+  infoDesc: {
     fontSize: 13,
-    color: "#666",
+    color: "#555",
     marginTop: 8,
     lineHeight: 18,
-  },
-  optionNote: {
-    fontSize: 12,
-    color: "#1976D2",
-    marginTop: 6,
-    fontWeight: "600",
-  },
-  unknown: {
-    fontSize: 13,
-    color: "#E65100",
-    marginBottom: 10,
   },
   limitBlock: {
     marginTop: 16,
