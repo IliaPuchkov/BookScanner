@@ -45,6 +45,21 @@ export const VISION_MODELS: VisionModelInfo[] = [
       'пишет авторов полными именами, аннотацию пересказывает своими словами. Другой ' +
       'провайдер, поэтому подходит как запасная при сбоях Gemini.',
   },
+  {
+    // Tried on one book (675_0S7WFB, 2026-12-14): 24 s, 0.058 ₽. Needs our JSON mode
+    // (response_format) — without it the model reasons and burns ~1500 tokens (0.43 ₽) on nothing.
+    id: 'qwen/qwen3.5-9b',
+    name: 'Qwen 3.5 9B',
+    provider: 'Qwen (серверы Polza в России)',
+    costPerBookRub: 0.06,
+    speed: '≈ 25 с',
+    quality: 'Слабее: ошибки в полях и хэштегах',
+    description:
+      'По цене как Gemini, но медленнее и заметно менее точная: на пробной книге — неполное ' +
+      'название, ISSN вместо ISBN, неверный тип обложки и размеры, завышенная цена, хэштеги с ' +
+      'выдуманными словами. Работает на серверах Polza, не зависит от сбоев Google и OpenAI. ' +
+      'Проверена только на одной книге.',
+  },
 ];
 
 export const STANDARD_VISION_MODELS = {
