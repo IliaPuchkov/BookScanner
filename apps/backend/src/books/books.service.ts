@@ -6,7 +6,7 @@ import {
   Logger,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { In, Repository } from 'typeorm';
+import { Brackets, In, ObjectLiteral, Repository, SelectQueryBuilder } from 'typeorm';
 import { randomUUID } from 'crypto';
 import { nanoid } from 'nanoid';
 import { Book } from './entities/book.entity';
@@ -1022,11 +1022,9 @@ export class BooksService {
       .createQueryBuilder('book')
       .leftJoin('book.ocrResult', 'ocrResult')
       .leftJoinAndSelect('book.photos', 'photos')
-      .leftJoinAndSelect('book.box', 'box')
-      .where("LOWER(TRIM(book.title)) = :title", { title: 'новая книга' })
-      .andWhere('ocrResult.id IS NULL')
-      .andWhere('book.status != :archived', { archived: 'archived' })
-      .orderBy('book.createdAt', 'DESC')
+      .leftJoinAndSelect('book.box', 'box');
+    this.whereOcrFailed(qb);
+    qb.orderBy('book.createdAt', 'DESC')
       .skip((page - 1) * limit)
       .take(limit);
     const [data, total] = await qb.getManyAndCount();
@@ -1034,13 +1032,36 @@ export class BooksService {
   }
 
   async countOcrFailed(): Promise<number> {
-    return this.booksRepository
-      .createQueryBuilder('book')
-      .leftJoin('book.ocrResult', 'ocrResult')
-      .where("LOWER(TRIM(book.title)) = :title", { title: 'новая книга' })
-      .andWhere('ocrResult.id IS NULL')
-      .andWhere('book.status != :archived', { archived: 'archived' })
-      .getCount();
+    const qb = this.booksRepository.createQueryBuilder('book').leftJoin('book.ocrResult', 'ocrResult');
+    return this.whereOcrFailed(qb).getCount();
+  }
+
+  /**
+   * «Ошибки → Распознавание»: a new card never recognized («Новая книга» without an ocr_results
+   * row), or any card whose last recognition failed (the row exists with status 'failed' — until
+   * 2026-12-15 those were missed, so 160+ books failed in the Polza outage never showed up).
+   * Published and archived books are left out: a re-run would overwrite a card already on Ozon.
+   */
+  private whereOcrFailed<T extends ObjectLiteral>(
+    qb: SelectQueryBuilder<T>,
+  ) {
+    return qb
+      .where(
+        new Brackets((w) =>
+          w
+            .where(
+              new Brackets((n) =>
+                n
+                  .where('LOWER(TRIM(book.title)) = :newTitle', { newTitle: 'новая книга' })
+                  .andWhere('ocrResult.id IS NULL'),
+              ),
+            )
+            .orWhere('ocrResult.status = :failed', { failed: 'failed' }),
+        ),
+      )
+      .andWhere('book.status NOT IN (:...ocrSkipStatuses)', {
+        ocrSkipStatuses: ['archived', 'published'],
+      });
   }
 
   private async buildRareBooksQuery() {
