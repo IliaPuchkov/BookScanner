@@ -114,6 +114,18 @@ export class AdminController {
     return this.adminService.getPendingReviewBooks(dto);
   }
 
+  @Get('books/failed-publication/ids')
+  @ApiOperation({ summary: 'ID всех карточек с ошибкой публикации — «Выбрать все»' })
+  getFailedPublicationIds() {
+    return this.adminService.getFailedPublicationIds();
+  }
+
+  @Get('books/ocr-failed/ids')
+  @ApiOperation({ summary: 'ID всех нераспознанных карточек — «Выбрать все»' })
+  getOcrFailedIds() {
+    return this.adminService.getOcrFailedIds();
+  }
+
   @Get('books/failed-publication')
   @ApiOperation({ summary: 'Карточки с ошибкой публикации на Ozon' })
   getFailedPublicationBooks(@Query() pagination: PaginationDto) {

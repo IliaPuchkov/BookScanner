@@ -197,6 +197,14 @@ export class AdminService {
     return this.booksService.getOcrFailedBooks(pagination);
   }
 
+  async getOcrFailedIds() {
+    return { ids: await this.booksService.getOcrFailedIds() };
+  }
+
+  async getFailedPublicationIds() {
+    return { ids: await this.booksService.getFailedPublicationIds() };
+  }
+
   async getUnderpricedBooks(pagination: PaginationDto) {
     return this.booksService.getUnderpricedBooks(pagination);
   }

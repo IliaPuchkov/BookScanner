@@ -354,6 +354,17 @@ export class BooksService {
     };
   }
 
+  /** Ids of every book on «Ошибки → Ozon» — for «Выбрать все» across pages. */
+  async getFailedPublicationIds(): Promise<string[]> {
+    const rows = await this.booksRepository
+      .createQueryBuilder('book')
+      .select('book.id', 'id')
+      .where('book.status = :status', { status: BookStatus.PUBLICATION_FAILED })
+      .orderBy('book.updatedAt', 'DESC')
+      .getRawMany<{ id: string }>();
+    return rows.map((r) => r.id);
+  }
+
   async getPendingReviewIds(
     boxId?: string,
     filters?: {
@@ -1029,6 +1040,16 @@ export class BooksService {
       .take(limit);
     const [data, total] = await qb.getManyAndCount();
     return { data, meta: { total, page, limit, totalPages: Math.ceil(total / limit) } };
+  }
+
+  /** Ids of every book on «Ошибки → Распознавание» — for «Выбрать все» across pages. */
+  async getOcrFailedIds(): Promise<string[]> {
+    const qb = this.booksRepository
+      .createQueryBuilder('book')
+      .leftJoin('book.ocrResult', 'ocrResult')
+      .select('book.id', 'id');
+    const rows = await this.whereOcrFailed(qb).orderBy('book.createdAt', 'DESC').getRawMany<{ id: string }>();
+    return rows.map((r) => r.id);
   }
 
   async countOcrFailed(): Promise<number> {

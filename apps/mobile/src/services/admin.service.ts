@@ -607,6 +607,18 @@ export const adminService = {
     return data;
   },
 
+  /** Ids of every not-recognized book (all pages) — «Выбрать все» */
+  async getOcrFailedIds(): Promise<string[]> {
+    const { data } = await api.get<{ ids: string[] }>('/admin/books/ocr-failed/ids');
+    return data.ids;
+  },
+
+  /** Ids of every book that failed Ozon publication (all pages) — «Выбрать все» */
+  async getFailedPublicationIds(): Promise<string[]> {
+    const { data } = await api.get<{ ids: string[] }>('/admin/books/failed-publication/ids');
+    return data.ids;
+  },
+
   async getOcrFailedBooks(page = 1, limit = 20): Promise<PaginatedResponse<Book>> {
     const { data } = await api.get<PaginatedResponse<Book>>('/admin/books/ocr-failed', {
       params: { page, limit },

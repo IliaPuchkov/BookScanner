@@ -270,8 +270,8 @@ All routes prefixed with `/api`.
 - `GET /books/pending-review` — Books with PENDING_REVIEW status (excludes `isCopy=true` unless already published)
 - `GET /books/pending-review/ids` — IDs for bulk approval (optional `?boxId`)
 - `GET /books/pending-review/counts-by-box` — Count per box
-- `GET /books/failed-publication` — Ozon PUBLICATION_FAILED books
-- `GET /books/ocr-failed` — Books where OCR extraction failed
+- `GET /books/failed-publication` — Ozon PUBLICATION_FAILED books; `/ids` → `{ ids }` of all of them
+- `GET /books/ocr-failed` — «Новая книга» never recognized, or any book whose last recognition failed (`ocr_results.status = 'failed'`), not published/archived; `/ids` → `{ ids }` of all of them. Mobile `ErrorsScreen`: 25 per page with infinite scroll, «Выбрать все (N)» takes every id from `/ids`
 - `GET /books/underpriced` — Books with possibly low price (year ≤ 1985, print run < 10 000)
 - `GET /books/duplicates` — Groups of possible duplicates with their review state. `criterion` (isbn/exact/fuzzy, default exact), `respectIsbn`, `includeUnknownAuthor`, `showResolved`; filters: `search`, `status`, `count`, `operatorId`, `storeId`, `boxId`
 - `POST /books/duplicates/resolve` — Mark a (book1Id, book2Id) pair as not duplicates; `/resolve-many` takes `pairs`

@@ -24,6 +24,9 @@ import { useUndoable } from "../../context/UndoContext";
 
 type Nav = NativeStackNavigationProp<AdminMainStackParamList, "Errors">;
 
+/** Books per page; the next page loads when the list is scrolled to the end */
+const PAGE_SIZE = 25;
+
 type OcrBookItemProps = {
   item: Book;
   selectMode: boolean;
@@ -145,6 +148,9 @@ export function ErrorsScreen() {
   const [refreshingOcr, setRefreshingOcr] = useState(false);
   const [ocrSelectMode, setOcrSelectMode] = useState(false);
   const [ocrSelectedIds, setOcrSelectedIds] = useState<Set<string>>(new Set());
+  const [ocrPage, setOcrPage] = useState(1);
+  const [ocrTotal, setOcrTotal] = useState(0);
+  const [loadingMoreOcr, setLoadingMoreOcr] = useState(false);
 
   // Ozon errors state
   const [ozonBooks, setOzonBooks] = useState<Book[]>([]);
@@ -152,6 +158,10 @@ export function ErrorsScreen() {
   const [refreshingOzon, setRefreshingOzon] = useState(false);
   const [ozonSelectMode, setOzonSelectMode] = useState(false);
   const [ozonSelectedIds, setOzonSelectedIds] = useState<Set<string>>(new Set());
+  const [ozonPage, setOzonPage] = useState(1);
+  const [ozonTotal, setOzonTotal] = useState(0);
+  const [loadingMoreOzon, setLoadingMoreOzon] = useState(false);
+  const [selectingAll, setSelectingAll] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [reconciling, setReconciling] = useState(false);
 
@@ -210,8 +220,10 @@ export function ErrorsScreen() {
   const fetchOcrBooks = useCallback(async () => {
     setLoadingOcr(true);
     try {
-      const res = await adminService.getOcrFailedBooks(1, 100);
+      const res = await adminService.getOcrFailedBooks(1, PAGE_SIZE);
       setOcrBooks(res.data);
+      setOcrPage(1);
+      setOcrTotal(res.meta?.total ?? res.data.length);
     } catch {
       // silent
     } finally {
@@ -223,8 +235,10 @@ export function ErrorsScreen() {
   const fetchOzonBooks = useCallback(async () => {
     setLoadingOzon(true);
     try {
-      const res = await adminService.getFailedPublicationBooks(1, 100);
+      const res = await adminService.getFailedPublicationBooks(1, PAGE_SIZE);
       setOzonBooks(res.data);
+      setOzonPage(1);
+      setOzonTotal(res.meta?.total ?? res.data.length);
     } catch {
       // silent
     } finally {
@@ -232,6 +246,44 @@ export function ErrorsScreen() {
       setRefreshingOzon(false);
     }
   }, []);
+
+  const loadMoreOcr = useCallback(async () => {
+    if (loadingOcr || loadingMoreOcr || ocrBooks.length >= ocrTotal) return;
+    setLoadingMoreOcr(true);
+    try {
+      const next = ocrPage + 1;
+      const res = await adminService.getOcrFailedBooks(next, PAGE_SIZE);
+      setOcrBooks((prev) => {
+        const seen = new Set(prev.map((b) => b.id));
+        return [...prev, ...res.data.filter((b) => !seen.has(b.id))];
+      });
+      setOcrPage(next);
+      setOcrTotal(res.meta?.total ?? ocrTotal);
+    } catch {
+      // silent
+    } finally {
+      setLoadingMoreOcr(false);
+    }
+  }, [loadingOcr, loadingMoreOcr, ocrBooks.length, ocrTotal, ocrPage]);
+
+  const loadMoreOzon = useCallback(async () => {
+    if (loadingOzon || loadingMoreOzon || ozonBooks.length >= ozonTotal) return;
+    setLoadingMoreOzon(true);
+    try {
+      const next = ozonPage + 1;
+      const res = await adminService.getFailedPublicationBooks(next, PAGE_SIZE);
+      setOzonBooks((prev) => {
+        const seen = new Set(prev.map((b) => b.id));
+        return [...prev, ...res.data.filter((b) => !seen.has(b.id))];
+      });
+      setOzonPage(next);
+      setOzonTotal(res.meta?.total ?? ozonTotal);
+    } catch {
+      // silent
+    } finally {
+      setLoadingMoreOzon(false);
+    }
+  }, [loadingOzon, loadingMoreOzon, ozonBooks.length, ozonTotal, ozonPage]);
 
   useFocusEffect(
     useCallback(() => {
@@ -251,6 +303,44 @@ export function ErrorsScreen() {
   const activeBooks = activeTab === "ocr" ? ocrBooks : ozonBooks;
 
   const setActiveSelectMode = activeTab === "ocr" ? setOcrSelectMode : setOzonSelectMode;
+  const activeTotal = activeTab === "ocr" ? ocrTotal : ozonTotal;
+  const allSelected = activeTotal > 0 && activeSelectedIds.size >= activeTotal;
+
+  /** Selects every book of the tab, not only the loaded pages (ids come from the server) */
+  const toggleSelectAll = async () => {
+    const setIds = activeTab === "ocr" ? setOcrSelectedIds : setOzonSelectedIds;
+    if (allSelected) {
+      setIds(new Set());
+      return;
+    }
+    setSelectingAll(true);
+    try {
+      const ids =
+        activeTab === "ocr"
+          ? await adminService.getOcrFailedIds()
+          : await adminService.getFailedPublicationIds();
+      setIds(new Set(ids));
+      if (activeTab === "ocr") setOcrTotal(ids.length);
+      else setOzonTotal(ids.length);
+    } catch {
+      Alert.alert("Ошибка", "Не удалось выбрать все книги");
+    } finally {
+      setSelectingAll(false);
+    }
+  };
+
+  /** After a bulk action: leave select mode and load the first page again (more may be left) */
+  const afterBulk = () => {
+    if (activeTab === "ocr") {
+      setOcrSelectedIds(new Set());
+      setOcrSelectMode(false);
+      fetchOcrBooks();
+    } else {
+      setOzonSelectedIds(new Set());
+      setOzonSelectMode(false);
+      fetchOzonBooks();
+    }
+  };
 
   const toggleOcrSelect = useCallback((id: string) => {
     setOcrSelectedIds((prev) => {
@@ -334,15 +424,7 @@ export function ErrorsScreen() {
       setBulkPublishing(true);
       try {
         const result = await booksService.publishBulkToOzon(action.ids, storeId);
-        if (activeTab === "ocr") {
-          setOcrBooks((prev) => prev.filter((b) => !action.ids.includes(b.id)));
-          setOcrSelectedIds(new Set());
-          setOcrSelectMode(false);
-        } else {
-          setOzonBooks((prev) => prev.filter((b) => !action.ids.includes(b.id)));
-          setOzonSelectedIds(new Set());
-          setOzonSelectMode(false);
-        }
+        afterBulk();
         const alreadyLine = result.alreadyPublished ? `\nУже были на Ozon: ${result.alreadyPublished}` : "";
         if (result.failed > 0) {
           Alert.alert("Готово с ошибками", `Отправлено: ${result.succeeded}, не удалось: ${result.failed}${alreadyLine}`);
@@ -409,15 +491,7 @@ export function ErrorsScreen() {
                   const results = await Promise.allSettled(ids.map((id) => booksService.deleteBook(id)));
                   const succeeded = results.filter((r) => r.status === "fulfilled").length;
                   const failed = results.filter((r) => r.status === "rejected").length;
-                  if (activeTab === "ocr") {
-                    setOcrBooks((prev) => prev.filter((b) => !ids.includes(b.id)));
-                    setOcrSelectedIds(new Set());
-                    setOcrSelectMode(false);
-                  } else {
-                    setOzonBooks((prev) => prev.filter((b) => !ids.includes(b.id)));
-                    setOzonSelectedIds(new Set());
-                    setOzonSelectMode(false);
-                  }
+                  afterBulk();
                   if (failed > 0) {
                     Alert.alert("Готово с ошибками", `Удалено: ${succeeded}, не удалось: ${failed}`);
                   } else {
@@ -454,14 +528,7 @@ export function ErrorsScreen() {
                 setBulkReExtracting(true);
                 try {
                   await visionService.extractBulk(ids);
-                  if (activeTab === "ocr") {
-                    setOcrBooks((prev) => prev.filter((b) => !ids.includes(b.id)));
-                    setOcrSelectedIds(new Set());
-                    setOcrSelectMode(false);
-                  } else {
-                    setOzonSelectedIds(new Set());
-                    setOzonSelectMode(false);
-                  }
+                  afterBulk();
                   Alert.alert("Готово", "Книги поставлены в очередь на распознавание");
                 } catch {
                   Alert.alert("Ошибка", "Не удалось поставить книги в очередь");
@@ -675,7 +742,7 @@ export function ErrorsScreen() {
           activeOpacity={0.7}
         >
           <AppText style={[styles.tabText, activeTab === "ocr" && styles.tabTextActive]}>
-            Не распознаны{ocrBooks.length > 0 ? ` (${ocrBooks.length})` : ""}
+            Не распознаны{ocrTotal > 0 ? ` (${ocrTotal})` : ""}
           </AppText>
         </TouchableOpacity>
         <TouchableOpacity
@@ -684,7 +751,7 @@ export function ErrorsScreen() {
           activeOpacity={0.7}
         >
           <AppText style={[styles.tabText, activeTab === "ozon" && styles.tabTextActive]}>
-            Ошибки Ozon{ozonBooks.length > 0 ? ` (${ozonBooks.length})` : ""}
+            Ошибки Ozon{ozonTotal > 0 ? ` (${ozonTotal})` : ""}
           </AppText>
         </TouchableOpacity>
       </View>
@@ -702,6 +769,11 @@ export function ErrorsScreen() {
             keyExtractor={(item) => item.id}
             renderItem={renderOcrItem}
             contentContainerStyle={styles.listContent}
+            onEndReached={loadMoreOcr}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              loadingMoreOcr ? <ActivityIndicator style={{ marginVertical: 16 }} color="#1976D2" /> : null
+            }
             refreshControl={
               <RefreshControl
                 refreshing={refreshingOcr}
@@ -726,6 +798,11 @@ export function ErrorsScreen() {
             keyExtractor={(item) => item.id}
             renderItem={renderOzonItem}
             contentContainerStyle={styles.listContent}
+            onEndReached={loadMoreOzon}
+            onEndReachedThreshold={0.5}
+            ListFooterComponent={
+              loadingMoreOzon ? <ActivityIndicator style={{ marginVertical: 16 }} color="#1976D2" /> : null
+            }
             refreshControl={
               <RefreshControl
                 refreshing={refreshingOzon}
@@ -741,6 +818,20 @@ export function ErrorsScreen() {
       {activeSelectMode && (
         <View style={styles.bottomBar}>
           <AppText style={styles.bottomBarCount}>Выбрано: {activeSelectedIds.size}</AppText>
+          <TouchableOpacity
+            style={styles.selectAllBtn}
+            onPress={toggleSelectAll}
+            disabled={selectingAll || isAnyBulkBusy || activeTotal === 0}
+            activeOpacity={0.7}
+          >
+            {selectingAll ? (
+              <ActivityIndicator size="small" color="#1976D2" />
+            ) : (
+              <AppText style={styles.selectAllText}>
+                {allSelected ? "Снять выбор" : `Выбрать все (${activeTotal})`}
+              </AppText>
+            )}
+          </TouchableOpacity>
           <TouchableOpacity
             style={[
               styles.bottomBarBtn,
@@ -763,6 +854,18 @@ export function ErrorsScreen() {
 }
 
 const styles = StyleSheet.create({
+  selectAllBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    marginRight: 8,
+    minWidth: 60,
+    alignItems: "center",
+  },
+  selectAllText: {
+    color: "#1976D2",
+    fontSize: 14,
+    fontWeight: "600",
+  },
   tabBar: {
     flexDirection: "row",
     backgroundColor: "#fff",
