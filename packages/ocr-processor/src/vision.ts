@@ -89,7 +89,8 @@ export class YandexVisionExtractor {
   }
 }
 
-export const DEFAULT_VISION_MODEL = "google/gemini-2.5-flash-lite";
+// google/gemini-2.5-flash-lite until 2026-12-15, when Polza dropped it from the catalogue.
+export const DEFAULT_VISION_MODEL = "qwen/qwen3.5-flash-02-23";
 
 /** Polza's usage of one request (cost in rubles, as charged). */
 export interface VisionUsage {
@@ -143,12 +144,12 @@ export class GeminiVisionExtractor {
           content: [{ type: "text", text: prompt }, ...imageContents],
         },
       ],
-      // Many models reason by default (gpt-6-luna, qwen3.6-plus…): thinking eats max_tokens, time
-      // and money; reading a book's photos needs none. Polza honours only `reasoning: { effort }`
-      // — `reasoning_effort: "none"` is ignored. Tested 2026-12-14: luna 1500 reasoning tokens and
-      // no answer vs 470 tokens, 20 s, 0.34 ₽; qwen3.6-plus with reasoning 7359 tokens, 161 s,
-      // 1.92 ₽. Gemini Flash Lite doesn't reason, so its request stays as it was.
-      ...(model.startsWith("google/") ? {} : { reasoning: { effort: "none" } }),
+      // Many models reason by default (gpt-6-luna, qwen3.6-plus, gemini-3.1-flash-lite-preview…):
+      // thinking eats max_tokens, time and money; reading a book's photos needs none. Polza honours
+      // only `reasoning: { effort }` — `reasoning_effort: "none"` is ignored. Tested 2026-12-14/15:
+      // luna 1500 reasoning tokens and no answer → 470 tokens, ~10 s, 0.3 ₽; qwen3.6-plus 161 s,
+      // 1.92 ₽ → 16 s, 0.58 ₽. glm-5.3-flash ignores it (not in the catalogue).
+      ...({ reasoning: { effort: "none" } } as object),
     };
 
     const response = await this.client.chat.completions

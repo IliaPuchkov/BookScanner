@@ -2,7 +2,7 @@ import { ApiProperty } from '@nestjs/swagger';
 import { IsInt, IsString, Max, MaxLength, Min } from 'class-validator';
 
 export class SaveVisionModelsDto {
-  @ApiProperty({ example: 'google/gemini-2.5-flash-lite' })
+  @ApiProperty({ example: 'qwen/qwen3.5-flash-02-23' })
   @IsString()
   @MaxLength(200)
   primary: string;
